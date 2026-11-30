@@ -1,5 +1,11 @@
 # Nhật ký thay đổi (CHANGELOG)
 
+## [2.1.2] - 2026-11-30
+Sửa lỗi gõ tiếng Việt trong Google Docs ở Safari.
+
+### Sửa lỗi
+- **Google Docs trong Safari**: gõ ra thiếu dấu và mất chữ ("tôi" thành "to", "tiếng" thành "tieg"). Trang này chỉ nhận một ký tự cho mỗi lần VNKey gửi chữ và xử lý phím xoá trễ một nhịp; VNKey giờ gửi riêng từng ký tự và chờ 30 ms sau khi xoá. Google Sheets và Slides dùng cùng cách gửi nhưng chưa được thử.
+
 ## [2.1.1] - 2026-11-29
 Gợi ý sửa lỗi chạy được trên trang web và ứng dụng nền web; gõ ở ô chat của trang web nhẹ hơn.
 
