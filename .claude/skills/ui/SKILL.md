@@ -125,7 +125,10 @@ thẻ "Gõ tắt" (hai cột chữ) và bảng "đã nhớ" (chuỗi phím + c�
 là một thẻ (người dùng yêu cầu gộp và tinh gọn, 2026-11-24): nó là một sheet mở từ dòng "Những gì VNKey đã nhớ" ở thẻ
 Gợi ý (`SettingsController.showMemory`, `memoryWindow`), có nút chuyển giữa "Từ đã nhớ" và "Đã học từ cách gõ". Danh
 sách sau là bảng chỉ-đọc (`readOnly: true`: chỉ xem và xoá dòng) gồm lỗi gõ đã học (`UsageModel.learnedTypos()`) rồi
-cặp từ (`learnedPairs()`) — chỉ những mục đã đủ điều kiện sửa; xoá dòng gọi `forgetTypo` / `forget`. Thẻ Gợi ý đặt ví
+cặp từ (`learnedPairs()`) — chỉ những mục đã đủ điều kiện sửa; xoá dòng gọi `forgetTypo` / `forget`. Cột cuối "Số lần" là thanh ngang
+(`EntryTable.Column.bar`, người dùng yêu cầu 2026-11-30): số lần gõ, riêng lỗi gõ là số lần đã sửa, từ giữ phím gốc để
+trống; thanh dài theo tỉ lệ với số lớn nhất trong bảng. `--snapshot` chụp bảng này bằng dữ liệu MẪU
+(`SettingsController.memorySample`), không phải thứ người dùng đã gõ. Thẻ Gợi ý đặt ví
 dụ ngay trong tên dòng ("Gõ đảo hai phím: tieegns → tiếng") để khỏi cần dòng mô tả. `--snapshot` chụp sheet này ra
 `settings-memory-words.png` và `settings-memory-learned.png`. Định dạng lưu
 trong UserDefaults không đổi (`macros`: từ điển; `preferRaw` / `preferVN`: hai mảng). Luật hợp lệ của từng dòng

@@ -872,6 +872,11 @@ final class SettingsController: NSObject, NSWindowDelegate {
         ])
     }
 
+    /// Dữ liệu mẫu cho chế độ chụp giao diện (`--snapshot`): ảnh không chứa thứ người dùng đã gõ, và không ghi gì ra đĩa.
+    var memorySample: [[String]]?
+
+    /// Cột cuối là số lần, vẽ thành thanh ngang: số lần gõ (từ điển, giữ tiếng Việt, cặp từ) hoặc số lần đã sửa (lỗi
+    /// gõ). Từ giữ phím gốc không được đếm nên để trống.
     /// Mọi thứ VNKey đã nhớ, trong MỘT bảng chỉ xem và xoá (người dùng chọn 2026-11-25: đã có bảng đề nghị nên không cần
     /// hai bảng và không cần sửa tay). Mỗi dòng: chữ bạn gõ, VNKey làm gì với nó, và loại. Xoá dòng là quên mục đó.
     private func rememberedRows() -> [(row: [String], forget: () -> Void)] {
@@ -882,22 +887,23 @@ final class SettingsController: NSObject, NSWindowDelegate {
             defaults.set((defaults.stringArray(forKey: key) ?? []).filter { $0 != word }, forKey: key)
         }
         for w in (defaults.stringArray(forKey: Key.proofreadIgnored) ?? []).sorted() {
-            out.append(([w, L("không gạch chân", "never underlined"), L("Từ điển", "Dictionary")], { [unowned self] in _ = self; drop(w, from: Key.proofreadIgnored) }))
+            out.append(([w, L("không gạch chân", "never underlined"), L("Từ điển", "Dictionary"), String(UsageStore.model.count(w.lowercased()))], { [unowned self] in _ = self; drop(w, from: Key.proofreadIgnored) }))
         }
         for w in (defaults.stringArray(forKey: Key.preferRaw) ?? []).sorted() {
-            out.append(([w, L("giữ nguyên phím đã gõ", "kept as typed"), L("Giữ một dạng", "Kept form")], { drop(w, from: Key.preferRaw) }))
+            out.append(([w, L("giữ nguyên phím đã gõ", "kept as typed"), L("Giữ một dạng", "Kept form"), ""], { drop(w, from: Key.preferRaw) }))
         }
         for w in (defaults.stringArray(forKey: Key.preferVN) ?? []).sorted() {
-            out.append(([w, L("luôn là “\(Engine.shown(forKeys: w, config: config))”", "always “\(Engine.shown(forKeys: w, config: config))”"), L("Giữ một dạng", "Kept form")], { drop(w, from: Key.preferVN) }))
+            let shown = Engine.shown(forKeys: w, config: config)
+            out.append(([w, shown, L("Giữ một dạng", "Kept form"), String(UsageStore.model.count(shown.lowercased()))], { drop(w, from: Key.preferVN) }))
         }
         for t in typoRows() {
-            out.append(([t.wrong, L("đề nghị “\(t.shown)” (đã sửa \(t.count) lần)", "suggests “\(t.shown)” (fixed \(t.count)×)"), L("Lỗi gõ", "Typo")], {
+            out.append(([t.wrong, t.shown, L("Lỗi gõ", "Typo"), String(t.count)], {
                 UsageStore.model.forgetTypo(t.wrong, fixed: t.right)
                 Log.write("USAGE quên một lỗi gõ theo yêu cầu người dùng")
             }))
         }
         for p in UsageStore.model.learnedPairs() {
-            out.append((["\(p.prev) \(p.plain)", L("đề nghị “\(p.prev) \(p.word)” (đã gõ \(p.count) lần)", "suggests “\(p.prev) \(p.word)” (typed \(p.count)×)"), L("Cặp từ", "Word pair")], {
+            out.append((["\(p.prev) \(p.plain)", "\(p.prev) \(p.word)", L("Cặp từ", "Word pair"), String(p.count)], {
                 UsageStore.model.forget(prev: p.prev, word: p.word)
                 Log.write("USAGE quên một cặp từ theo yêu cầu người dùng")
             }))
@@ -908,13 +914,15 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private func remembered() -> NSView {
         let table = EntryTable(
             columns: [
-                .text(title: L("Bạn gõ", "You type"), placeholder: "", width: 130),
+                .text(title: L("Bạn gõ", "You type"), placeholder: "", width: 105),
                 .text(title: L("VNKey", "VNKey"), placeholder: "", width: nil),
                 .text(title: L("Loại", "Kind"), placeholder: "", width: 90),
+                .bar(title: L("Số lần", "Count"), width: 100),
             ],
             height: 280, label: L("Những gì VNKey đã nhớ", "What VNKey remembers"), searchable: true, readOnly: true,
-            load: { [unowned self] in rememberedRows().map(\.row) },
+            load: { [unowned self] in memorySample ?? rememberedRows().map(\.row) },
             save: { [unowned self] rows in
+                if memorySample != nil { return (L("\(rows.count) mục", "\(rows.count) items"), false) }  // dữ liệu mẫu: không quên gì
                 // Dòng nào không còn trong bảng là dòng người dùng vừa xoá: quên mục đó. Khoá là (chữ gõ, loại).
                 let kept = Set(rows.map { $0[0] + "\u{1}" + $0[2] })
                 for item in rememberedRows() where !kept.contains(item.row[0] + "\u{1}" + item.row[2]) { item.forget() }
@@ -929,9 +937,9 @@ final class SettingsController: NSObject, NSWindowDelegate {
     // MARK: - Bảng "đã nhớ" (mở từ thẻ Gợi ý)
 
     private lazy var memoryWindow: NSWindow = {
-        let width: CGFloat = 560, inner = width - 2 * Metrics.pageMargin
+        let width: CGFloat = 580, inner = width - 2 * Metrics.pageMargin
         let list = remembered()
-        let text = note(L("“Từ điển”: từ bạn đã thêm từ bảng đề nghị. “Giữ một dạng”: từ bạn đã đổi bằng phím “Đổi từ vừa gõ” hoặc xoá rồi gõ lại. “Lỗi gõ”: bạn đã tự sửa hai lần. “Cặp từ”: bạn hay gõ có dấu. Xoá dòng để VNKey quên.", "“Dictionary”: words you added from a suggestion. “Kept form”: words you flipped with “Flip the last word” or deleted and retyped. “Typo”: you corrected it twice. “Word pair”: you usually type it with marks. Delete a row to make VNKey forget it."))
+        let text = note(L("“Từ điển”: từ bạn đã thêm từ bảng đề nghị. “Giữ một dạng”: từ bạn đã đổi bằng phím “Đổi từ vừa gõ” hoặc xoá rồi gõ lại. “Lỗi gõ”: bạn đã tự sửa hai lần. “Cặp từ”: bạn hay gõ có dấu. “Số lần”: số lần bạn đã gõ (với lỗi gõ: số lần đã sửa). Xoá dòng để VNKey quên.", "“Dictionary”: words you added from a suggestion. “Kept form”: words you flipped with “Flip the last word” or deleted and retyped. “Typo”: you corrected it twice. “Word pair”: you usually type it with marks. “Count”: how often you typed it (for a typo: how often you corrected it). Delete a row to make VNKey forget it."))
         text.preferredMaxLayoutWidth = inner
         let done = NSButton(title: L("Xong", "Done"), target: self, action: #selector(closeMemory))
         done.keyEquivalent = "\r"

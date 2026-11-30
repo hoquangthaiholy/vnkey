@@ -7,11 +7,42 @@ final class EntryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         /// `width` nil = chiếm phần còn lại.
         case text(title: String, placeholder: String, width: CGFloat?)
         case choice(title: String, options: [String], width: CGFloat)
+        /// Số đếm vẽ thành thanh ngang, dài theo tỉ lệ với số lớn nhất trong cột; ô rỗng thì không vẽ gì. Chỉ để xem.
+        case bar(title: String, width: CGFloat)
 
         var title: String {
             switch self {
-            case .text(let t, _, _), .choice(let t, _, _): return t
+            case .text(let t, _, _), .choice(let t, _, _), .bar(let t, _): return t
             }
+        }
+    }
+
+    /// Một ô của cột `.bar`: thanh ngang màu nhấn, con số nằm bên phải.
+    private final class BarCell: NSView {
+        var count = 0 { didSet { needsDisplay = true } }
+        var max = 1 { didSet { needsDisplay = true } }
+        var hasValue = false { didSet { needsDisplay = true } }
+        private static let numberWidth: CGFloat = 34, thickness: CGFloat = 8
+
+        override func draw(_ dirtyRect: NSRect) {
+            guard hasValue else { return }
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
+                .foregroundColor: NSColor.secondaryLabelColor,
+            ]
+            let text = NSAttributedString(string: String(count), attributes: attrs)
+            let size = text.size()
+            text.draw(at: NSPoint(x: bounds.maxX - 4 - size.width, y: bounds.midY - size.height / 2))
+            let track = NSRect(
+                x: 4, y: bounds.midY - BarCell.thickness / 2, width: Swift.max(0, bounds.width - 12 - BarCell.numberWidth),
+                height: BarCell.thickness)
+            NSColor.quaternaryLabelColor.setFill()
+            NSBezierPath(roundedRect: track, xRadius: 4, yRadius: 4).fill()
+            guard count > 0 else { return }
+            var fill = track
+            fill.size.width = Swift.max(BarCell.thickness, track.width * CGFloat(count) / CGFloat(Swift.max(max, 1)))
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: fill, xRadius: 4, yRadius: 4).fill()
         }
     }
 
@@ -41,6 +72,8 @@ final class EntryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
     private var rows: [[String]] = []
     /// Chỉ số trong `rows` của các dòng đang hiện (sau khi lọc).
     private var visible: [Int] = []
+    /// Số lớn nhất của từng cột `.bar` (theo chỉ số cột), để thanh dài nhất chiếm hết ô.
+    private var barMax: [Int: Int] = [:]
     private var editing = false
     /// Bảng chỉ để xem và xoá dòng: không sửa trong ô, không có nút thêm.
     private let readOnly: Bool
@@ -68,13 +101,15 @@ final class EntryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
                 }
             case .choice(_, _, let width):
                 col.width = width; col.minWidth = width; col.maxWidth = width; col.resizingMask = []
+            case .bar(_, let width):
+                col.width = width; col.minWidth = width; col.maxWidth = width; col.resizingMask = []
             }
             table.addTableColumn(col)
         }
         table.rowHeight = 24
         table.allowsMultipleSelection = true
         table.usesAlternatingRowBackgroundColors = true
-        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle  // chỉ cột không đặt bề rộng (`width: nil`) giãn
         table.dataSource = self
         table.delegate = self
         table.onDelete = { [unowned self] in removeSelected() }
@@ -125,6 +160,10 @@ final class EntryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
     func reload() {
         guard !editing else { return }
         rows = load()
+        barMax = [:]
+        for (j, c) in columns.enumerated() {
+            if case .bar = c { barMax[j] = rows.compactMap { Int($0[j]) }.max() ?? 1 }
+        }
         refilter()
         show(save(rows))
     }
@@ -234,6 +273,17 @@ final class EntryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
                 }()
             pop.selectItem(at: Int(value) ?? 0)
             return pop
+        case .bar(let title, _):
+            let cell = tableView.makeView(withIdentifier: tableColumn.identifier, owner: self) as? BarCell ?? BarCell()
+            cell.identifier = tableColumn.identifier
+            cell.hasValue = Int(value) != nil
+            cell.count = Int(value) ?? 0
+            cell.max = barMax[c] ?? 1
+            cell.setAccessibilityElement(true)
+            cell.setAccessibilityRole(.staticText)
+            cell.setAccessibilityLabel(title)
+            cell.setAccessibilityValue(value)
+            return cell
         }
     }
 

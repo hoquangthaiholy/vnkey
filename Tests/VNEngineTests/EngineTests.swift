@@ -371,6 +371,26 @@ func run(_ keys: String, _ cfg: Config = Config(), lexicon: Lexicon? = nil, engi
         #expect(e.preferVN.contains("test"))
     }
 
+    /// Lỗi gặp thật (2026-11-30): "as" bị trả về tiếng Anh, người dùng xoá riêng chữ "s" rồi gõ lại, nhiều lần, mà
+    /// vẫn ra "as" và không được nhớ. Từ đang hiện phím gốc mà bị xoá một phần rồi gõ lại cho đủ đúng chuỗi phím cũ
+    /// thì cũng là "muốn tiếng Việt".
+    @Test func restoredWordPartlyDeletedAndRetypedBecomesVietnamese() {
+        let lex = FakeLexicon.shared
+        let e = Engine(config: Config())
+        #expect(run("as <<s ", lexicon: lex, engine: e) == "á ")
+        #expect(e.preferVN.contains("as"))
+        #expect(run("as ", lexicon: lex, engine: e) == "á ")
+        #expect(run("test <<<st ", lexicon: lex) == "tét ")
+        // Xoá một phần, gõ lại (màn hình hiện "á"), rồi xoá hết và gõ lại lần nữa.
+        #expect(run("as <<s<as ", lexicon: lex) == "á ")
+        // Chỉ xoá dấu cách rồi gõ lại dấu cách: chưa đụng tới từ, không học.
+        #expect(run("as < ", lexicon: lex) == "as ")
+        // Gõ lại ra chuỗi phím khác: không học.
+        let e2 = Engine(config: Config())
+        _ = run("test <<<xt ", lexicon: lex, engine: e2)
+        #expect(e2.preferVN.isEmpty)
+    }
+
     @Test func worksAcrossPunctuation() {
         #expect(run("this, <<<<<this, ", lexicon: FakeLexicon.shared) == "this, ")
     }
@@ -501,6 +521,16 @@ func run(_ keys: String, _ cfg: Config = Config(), lexicon: Lexicon? = nil, engi
 
     /// Xoá lùi vẫn không đụng tới màn hình: chữ chỉ đổi khi ngắt từ.
     @Test func backspaceItselfStillChangesNothing() { #expect(run("ddaayy<", lexicon: lex) == "ddaay") }
+
+    /// Lỗi gặp thật (2026-11-30): gõ "nghị" dư một phím j ("nghijj" huỷ dấu, ra "nghij"), xoá chữ j thừa (hoặc cả "ij")
+    /// rồi gõ lại thì không ra tiếng Việt được nữa. Xoá tới chữ mà lần huỷ dấu sinh ra thì lần huỷ đó coi như chưa có.
+    /// Chữ đó còn trên màn hình ("assk" xoá "k" còn "as") thì việc huỷ dấu vẫn được tôn trọng.
+    @Test(arguments: [
+        ("nghijj<j", "nghị"), ("nghijj<j ", "nghị "), ("nghijj<<ij ", "nghị "), ("nghijj<<<hij ", "nghị "),
+        ("vieejtj<j ", "việt "), ("tass<s ", "tá "),
+        ("assk< ", "as "), ("assk<k ", "ask "), ("ass< ", "a "),
+    ])
+    func cancelledToneDeletedThenRetyped(keys: String, want: String) { #expect(run(keys) == want) }
 }
 
 /// Lỗi người dùng báo (2026-11-25): gõ "userr" ra "uer", mất chữ s. Chữ s đã thành dấu sắc, chữ r đầu đổi nó thành

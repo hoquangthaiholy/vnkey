@@ -102,8 +102,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Được gọi từ trong callback của event tap: lưu ở vòng lặp sau, vì ghi UserDefaults kéo theo
             // `applySettings` chạy ngay tại chỗ.
             DispatchQueue.main.async {
-                self.defaults.set(Array(self.engine.preferRaw), forKey: Key.preferRaw)
-                self.defaults.set(Array(self.engine.preferVN), forKey: Key.preferVN)
+                // Chụp CẢ HAI bảng trước khi ghi: lần ghi đầu gọi `applySettings`, nó nạp bảng còn lại từ UserDefaults
+                // (bản cũ) đè lên engine. Trước đây từ vừa học vào `preferVN` bị xoá ngay tại đây ("as" -> "á" không
+                // bao giờ được nhớ, 2026-11-30).
+                let raw = Array(self.engine.preferRaw), vn = Array(self.engine.preferVN)
+                self.defaults.set(raw, forKey: Key.preferRaw)
+                self.defaults.set(vn, forKey: Key.preferVN)
+                Log.write("LEARN lưu: \(raw.count) từ giữ phím gốc, \(vn.count) từ giữ tiếng Việt")
             }
         }
         tap.onKey = { [unowned self] code, mods in proofing.key(code: code, mods: mods) }

@@ -98,6 +98,9 @@ struct Composer {
     /// Từ nguyên văn mà chữ trên màn hình KHÔNG phải chuỗi phím gốc (người dùng đã gõ lặp để huỷ dấu):
     /// xoá lùi không được gõ lại nó từ đầu, nếu không "as" (từ "ass") lại thành "á".
     var noRecompose = false
+    /// Độ dài chữ đang hiện ngay sau lần huỷ dấu: chữ cuối của đoạn đó là chữ lần huỷ sinh ra ("nghij" từ "nghijj": 5).
+    /// Xoá lùi tới ngắn hơn mức này là đã xoá chính chữ đó, lần huỷ dấu coi như chưa có. 0 = chưa huỷ dấu.
+    private var cancelEnd = 0
     /// Từ nguyên văn vừa bị xoá lùi: phím chữ kế tiếp sẽ thử hiểu lại phần còn lại như vừa gõ mới.
     var retry = false
     /// `attempt` vừa kiểm tra tiền tố cho đúng trạng thái hiện tại: `feed` không cần kiểm tra lần hai.
@@ -157,6 +160,7 @@ struct Composer {
     private mutating func enterLiteral() {
         keepComposed = !hasVowel && !cancelled
         override = (cancelled || !hasVowel) ? render() : rawString
+        if cancelled { cancelEnd = override!.count }
     }
 
     /// Ép từ hiện tại về một chuỗi cố định (dùng khi khôi phục thủ công).
@@ -172,7 +176,9 @@ struct Composer {
     mutating func backspace(dropTone: Bool = false) {
         if override != nil {
             override!.removeLast()
-            if cancelled { noRecompose = true }
+            // Chữ do lần huỷ dấu sinh ra còn trên màn hình ("assk" xoá "k" còn "as") thì không hiểu lại; đã xoá tới nó
+            // ("nghij" xoá "j") thì phần còn lại là chữ gõ dở bình thường (lỗi gặp thật 2026-11-30: gõ dư phím j ở "nghị").
+            if cancelEnd > 0 { noRecompose = override!.count >= cancelEnd }
             retry = true
             if override!.isEmpty { clear() } else { forceLiteral(override!) }
             return
@@ -192,6 +198,7 @@ struct Composer {
     private mutating func clear() {
         letters = []; tone = .none; raw = []; owner = []; override = nil
         cancelled = false; keepComposed = false; lateBar = false; noRecompose = false; retry = false
+        cancelEnd = 0
     }
 
     private mutating func dropKeys(_ pred: (Int) -> Bool) {

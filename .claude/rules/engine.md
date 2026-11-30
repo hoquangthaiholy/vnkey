@@ -32,7 +32,9 @@ paths:
 - Từ thành nguyên văn vì một phím gõ nhầm ("thii", "vieejk") rồi bị xoá lùi thì đặt `Composer.retry`; phím
   chữ kế tiếp gõ lại phần còn lại từ đầu (`Engine.recomposed`) và thoát nguyên văn nếu hợp lệ. Việc này chỉ
   làm khi có phím mới, không làm trong `backspace()`. Từ đã gõ lặp để huỷ dấu (`noRecompose`) và từ trong
-  ngữ cảnh code thì không hiểu lại. Từ nguyên văn mà phần còn lại là CHỮ đã có dấu ("Đ" sau "Ddj" rồi xoá: phím dấu gõ
+  ngữ cảnh code thì không hiểu lại. `noRecompose` chỉ giữ khi chữ do lần huỷ dấu sinh ra CÒN trên màn hình ("assk" xoá
+  "k" còn "as"); xoá tới chính chữ đó (`Composer.cancelEnd`: "nghijj" ra "nghij", xoá "j") thì phần còn lại được hiểu lại
+  như thường (lỗi gặp thật 2026-11-30: gõ dư phím j ở "nghị" rồi xoá, gõ lại không ra dấu; test `cancelledToneDeletedThenRetyped`). Từ nguyên văn mà phần còn lại là CHỮ đã có dấu ("Đ" sau "Ddj" rồi xoá: phím dấu gõ
   lúc chưa có nguyên âm) thì dịch chữ ngược về phím (`Engine.keys(for:)`) rồi gõ lại, chỉ nhận khi ra đúng chữ đang
   hiện (bộ test `RetryAfterAStrayToneKey`; lỗi gặp thật: "Đạt" ra "Đajt").
 - Gõ tự do là yêu cầu: phím dấu (thanh, mũ/móc, chữ d thứ hai) được đến ở bất kỳ lúc nào sau chữ nó bổ
@@ -123,6 +125,9 @@ paths:
   khác sau nó, `freshBreak`), xoá HẾT từ đó mà không xoá lan sang chữ đứng trước, rồi gõ lại đúng chuỗi phím
   (phân biệt hoa/thường). Điều kiện lỏng hơn sẽ học nhầm khi người dùng chỉ giữ phím xoá rồi gõ lại. Việc nhớ
   diễn ra TRƯỚC `decide()` trong `breakWord`, nên chính lần gõ lại đã ra dạng mới.
+  Ngoại lệ (2026-11-30, lỗi gặp thật "as" → muốn "á"): từ đang hiện PHÍM GỐC (đã bị trả lại) mà người dùng xoá MỘT
+  PHẦN rồi gõ lại cho đủ đúng chuỗi phím cũ ("as " xoá tới "a", gõ "s") cũng được học là tiếng Việt (`Retype.cut`).
+  Chiều ngược lại (đang hiện tiếng Việt, xoá một phần: "this <<is") vẫn KHÔNG học. Chỉ xoá dấu cách thì không tính.
 - Lúc NGẮT TỪ, `breakWord` gọi `recomposed()` trước: từ thành nguyên văn vì một phím gõ thừa rồi bị xoá ("ddaayy" xoá
   một chữ) được hiểu lại ("đây"), như khi gõ tiếp một chữ. Vẫn KHÔNG làm gì lúc xoá lùi (bộ test `RetryAtWordBreak`).
 - Gõ tắt thông minh (`SmartMacro.swift`, `Config.smartMacros: [tên: nội dung]`, bộ test `SmartMacros`; người dùng chốt

@@ -111,6 +111,8 @@ public final class Engine {
     private struct Retype {
         var typed: String
         var wantRaw: Bool
+        /// Người dùng đã xoá ít nhất một chữ của từ (không chỉ dấu ngắt từ đứng sau nó).
+        var cut = false
     }
 
     private var comp: Composer
@@ -202,7 +204,10 @@ public final class Engine {
         prefixTyped = false
         if ch.isASCII, ch.isLetter, var fresh = recomposed(), fresh.feed(fed) { comp = fresh }
         else if !(ch.isASCII && (ch.isLetter || ch.isNumber || bracket) && comp.feed(fed)) { return breakWord(ch) }
-        freshBreak = false; watch = nil  // đã gõ chữ khác: từ trước đó không còn là "vừa gõ"
+        freshBreak = false
+        // Đã gõ chữ khác: từ trước đó không còn là "vừa gõ". Ngoại lệ: từ đang hiện PHÍM GỐC (đã bị trả lại), người
+        // dùng xoá bớt rồi gõ lại đúng các phím cũ ("as" xoá "s" gõ lại "s"): họ đang đòi dạng tiếng Việt.
+        if let w = watch, !(w.cut && !w.wantRaw && w.typed.hasPrefix(comp.rawString)) { watch = nil }
         let new = comp.shown
         let out = diff(from: screen, to: new, typed: ch)
         screen = new
@@ -215,8 +220,10 @@ public final class Engine {
             sepRun = String((sepRun + String(ch)).suffix(8))
             capBlocked = false
         }
-        let pending = retype
+        let partial = retype == nil && watch?.cut == true
+        let pending = retype ?? (partial ? watch : nil)
         retype = nil
+        watch = nil
         let corrected = abandoned
         abandoned = nil
         // Dấu `\` ở ĐẦU TỪ mở một tên gõ tắt thông minh: trước nó là đầu dòng, khoảng trắng hoặc dấu mở ngoặc / nháy.
@@ -248,7 +255,11 @@ public final class Engine {
         if let fresh = recomposed() { comp = fresh }
         let typed = comp.rawString
         // Gõ lại đúng từ vừa xoá: nhớ dạng còn lại TRƯỚC khi phân xử, để lần gõ này đã ra dạng đó.
-        if let p = pending, p.typed == typed { learn(raw: typed, wantRaw: p.wantRaw) }
+        if let p = pending, p.typed == typed {
+            learn(raw: typed, wantRaw: p.wantRaw)
+            // Từ mở lại đang ở dạng nguyên văn (màn hình là phím gốc): gõ lại từ đầu để lần này đã ra tiếng Việt.
+            if partial, let fresh = Composer.replay(Array(typed), config) { comp = fresh }
+        }
         let glued = config.codeAware && config.autoRestore && (ch == "_" || ch == "@")
         // Lỗi gõ quen tay: VNKey không tự sửa, chỉ ghi lại để bộ soát lỗi (`Proofreader`) đề nghị. Người dùng vừa tự
         // sửa thì ghi cặp (phím sai -> phím đúng); gõ một chuỗi đã từng sửa mà để nguyên thì đếm là "để nguyên".
@@ -325,6 +336,7 @@ public final class Engine {
         let before = screen
         comp.backspace(dropTone: screen.last.map(Engine.carriesTone) ?? false)
         if !screen.isEmpty { screen.removeLast() }
+        watch?.cut = true
         if comp.isEmpty {
             screen = ""
             retype = watch  // đã xoá hết từ vừa gõ: chờ xem có gõ lại y nguyên không

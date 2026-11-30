@@ -37,6 +37,12 @@ enum Snapshot {
         window.orderOut(nil)
 
         // Bảng "đã nhớ" mở từ thẻ Gợi ý.
+        settings.memorySample = [
+            ["quẫy", "không gạch chân", "Từ điển", "4"], ["this", "giữ nguyên phím đã gõ", "Giữ một dạng", ""],
+            ["as", "á", "Giữ một dạng", "37"], ["gox", "gõ", "Lỗi gõ", "2"],
+            ["tieng viet", "tiếng việt", "Cặp từ", "112"], ["hom nay", "hôm nay", "Cặp từ", "58"],
+            ["moi nguoi", "mọi người", "Cặp từ", "0"],
+        ]
         for name in ["settings-memory"] {
             let view = settings.memoryView()
             guard let sheet = view.window else { continue }
