@@ -146,19 +146,30 @@ public enum SendPlanner {
     /// Trình duyệt: nơi kiểu "bôi chọn rồi gõ đè" được dùng cho vùng soạn thảo của trang web (khi người dùng bật).
     public static let overwriteApps: Set<String> = emptyCharApps.subtracting(["com.microsoft.Excel"])
 
-    /// Google Docs / Sheets / Slides trong Safari (người dùng báo 2026-11-30, đo bằng `VNKey --ax-send` trên Google Docs):
-    /// (1) trang chỉ lấy MỘT ký tự của mỗi sự kiện chữ ("ôi" ra "ô"); (2) ký tự phát ngay sau phím xoá lùi chen lên
-    /// TRƯỚC phím xoá ("toi" + xoá 2 + "ôi" ra "to"), kể cả phím chữ thường. Nghỉ 15 ms giữa xoá và chữ thì đúng thứ
-    /// tự, 5 ms thì chưa; các ký tự nối nhau không cần nghỉ. Chrome không bị.
+    /// Trang web trong Safari (người dùng báo 2026-11-30: Google Docs, rồi X và Gemini): ký tự phát ngay sau phím xoá
+    /// lùi chen lên TRƯỚC phím xoá ("toi" + xoá 2 + "ôi" ra "toi" ở X / Gemini theo `VERIFY LỆCH`), kể cả phím chữ
+    /// thường. Đo bằng `VNKey --ax-send` trên Google Docs: nghỉ 15 ms giữa xoá và chữ thì đúng thứ tự, 5 ms thì chưa;
+    /// các ký tự nối nhau không cần nghỉ. Riêng Google Docs / Sheets / Slides còn chỉ lấy MỘT ký tự của mỗi sự kiện chữ
+    /// ("ôi" ra "ô"). Chrome không bị.
+    public enum Pacing: Equatable {
+        case none
+        /// Xoá, nghỉ, rồi phát chữ.
+        case whole
+        /// Xoá, nghỉ, rồi mỗi ký tự một sự kiện.
+        case perCharacter
+    }
     public static let pacedApps: Set<String> = ["com.apple.Safari", "com.apple.SafariTechnologyPreview"]
-    public static let pacedHosts: Set<String> = ["docs.google.com"]
+    public static let perCharacterHosts: Set<String> = ["docs.google.com"]
     /// Khoảng nghỉ sau phím xoá lùi ở kiểu `paced` (giây): gấp đôi mức 15 ms đã đo là đủ.
     public static let pacedPause = 0.03
 
-    /// - Parameter url: địa chỉ trang đang mở trong cửa sổ có ô nhận phím, nil nếu không hỏi được.
-    public static func needsPacing(app: String, url: String?) -> Bool {
-        guard pacedApps.contains(app), let url, let host = URL(string: url)?.host?.lowercased() else { return false }
-        return pacedHosts.contains(host)
+    /// - Parameters:
+    ///   - url: địa chỉ trang đang mở trong cửa sổ có ô nhận phím, nil nếu không hỏi được.
+    ///   - inWebContent: ô nhận phím nằm trong nội dung trang web (không phải thanh địa chỉ hay ô của chính trình duyệt).
+    public static func pacing(app: String, url: String?, inWebContent: Bool) -> Pacing {
+        guard pacedApps.contains(app) else { return .none }
+        if let url, let host = URL(string: url)?.host?.lowercased(), perCharacterHosts.contains(host) { return .perCharacter }
+        return inWebContent ? .whole : .none
     }
 
     /// Ô nhập một dòng (thanh địa chỉ, ô tìm kiếm): nơi gợi ý tự điền nối đuôi thật sự xuất hiện.
@@ -178,14 +189,20 @@ public enum SendPlanner {
     ///   - role: vai trò Accessibility của ô đang nhận phím, "?" nếu không biết.
     public static func plan(
         backspaces: Int, text: String, passKey: Bool, app: String, selection: Int?, fixAutocomplete: Bool,
-        role: String = "?", overwrite: Bool = false, paced: Bool = false
+        role: String = "?", overwrite: Bool = false, pacing: Pacing = .none
     ) -> SendPlan {
         var steps: [SendStep] = []
-        if paced {
+        if pacing != .none {
             // Xoá, nghỉ một nhịp (cả khi không có chữ theo sau: phím người dùng gõ kế tiếp cũng không được chen lên
-            // trước phím xoá), rồi mỗi ký tự một sự kiện.
-            if backspaces > 0 { steps += [.backspace(backspaces), .pause] }
-            steps += text.map { .text(String($0)) }
+            // trước phím xoá), rồi mới phát chữ. Có vùng bôi chọn (gợi ý tự điền): phím xoá đầu tiên chỉ xoá gợi ý.
+            var n = backspaces
+            if n > 0, fixAutocomplete, let sel = selection, sel > 0 { n += 1 }
+            if n > 0 { steps += [.backspace(n), .pause] }
+            if pacing == .perCharacter {
+                steps += text.map { .text(String($0)) }
+            } else if !text.isEmpty {
+                steps.append(.text(text))
+            }
             if passKey { steps.append(.original) }
             return SendPlan(mode: "paced", steps: steps)
         }

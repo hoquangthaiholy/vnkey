@@ -226,6 +226,9 @@ struct Field {
         /// Google Docs trong Safari (đo 2026-11-30 bằng `VNKey --ax-send`): mỗi sự kiện chữ chỉ lấy MỘT ký tự, và phím
         /// xoá lùi được xử lý trễ: ký tự tới ngay sau nó (chưa nghỉ) chen lên trước.
         case docsSafari
+        /// Ô soạn thảo của trang web khác trong Safari (X, Gemini; theo `VERIFY LỆCH` 2026-11-30): nhận đủ chữ của mỗi sự
+        /// kiện, nhưng phím xoá lùi cũng được xử lý trễ như ở Google Docs.
+        case safariPage
     }
 
     let kind: Kind
@@ -241,18 +244,27 @@ struct Field {
         case .plain: return "com.apple.TextEdit"
         case .spotlight: return "com.apple.campo"
         case .browser, .browserPage: return "com.google.Chrome"
-        case .docsSafari: return "com.apple.Safari"
+        case .docsSafari, .safariPage: return "com.apple.Safari"
         }
     }
     var role: String {
         switch kind {
-        case .browserPage, .docsSafari: return "AXTextArea"
+        case .browserPage, .docsSafari, .safariPage: return "AXTextArea"
         default: return "AXTextField"
         }
     }
-    var paced: Bool {
-        if case .docsSafari = kind { return SendPlanner.needsPacing(app: app, url: "https://docs.google.com/document/d/x/edit") }
-        return false
+    var pacing: SendPlanner.Pacing {
+        switch kind {
+        case .docsSafari: return SendPlanner.pacing(app: app, url: "https://docs.google.com/document/d/x/edit", inWebContent: true)
+        case .safariPage: return SendPlanner.pacing(app: app, url: "https://x.com/home", inWebContent: true)
+        default: return SendPlanner.pacing(app: app, url: nil, inWebContent: role == "AXTextArea")
+        }
+    }
+    private var lateKeys: Bool {
+        switch kind {
+        case .docsSafari, .safariPage: return true
+        default: return false
+        }
     }
 
     /// Một nhịp nghỉ (hoặc khoảng giữa hai phím của người dùng): các phím xoá còn treo được thi hành.
@@ -284,14 +296,14 @@ struct Field {
         caret += s.count
         guard caret == text.count, let last = s.last, last.isLetter else { suggestion = false; return }
         switch kind {
-        case .plain, .browserPage, .docsSafari: break
+        case .plain, .browserPage, .docsSafari, .safariPage: break
         case .spotlight: suggestion = true
         case .browser: selected = "gợiý"
         }
     }
 
     mutating func backspace() {
-        if case .docsSafari = kind { lateBackspaces += 1; return }
+        if lateKeys { lateBackspaces += 1; return }
         if !selected.isEmpty { selected = ""; return }
         if suggestion { suggestion = false; return }
         guard caret > 0 else { return }
@@ -341,7 +353,7 @@ func typeInto(
         let plan = SendPlanner.plan(
             backspaces: out.backspaces, text: out.text, passKey: out.passKey, app: field.app,
             selection: out.backspaces > 0 && fix ? field.axSelection : nil, fixAutocomplete: fix, role: field.role, overwrite: overwrite,
-            paced: paced && field.paced)
+            pacing: paced ? field.pacing : .none)
         modes?.pointee.insert(plan.mode)
         for step in plan.steps {
             switch step {
@@ -417,22 +429,44 @@ func typeInto(
         #expect(typeInto(.docsSafari, keys, paced: false) == want)
     }
 
+    /// Trang web khác trong Safari: xoá, nghỉ, rồi phát cả đoạn chữ.
+    @Test(arguments: cases) func safariPage(keys: String, want: String) {
+        #expect(typeInto(.safariPage, keys) == want)
+    }
+
+    /// Đối chứng: không có kiểu `paced` thì mô hình ra đúng những gì nhật ký ghi ở X / Gemini (2026-11-30): chữ không đổi.
+    @Test(arguments: [("toio", "toi"), ("cos", "co"), ("Linj", "Lin"), ("suj", "su"), ("ans", "an")])
+    func safariModelReproducesOriginalBug(keys: String, want: String) {
+        #expect(typeInto(.safariPage, keys, paced: false) == want)
+    }
+
     @Test func pacedScope() {
+        typealias P = SendPlanner.Pacing
         let docs = "https://docs.google.com/document/d/abc/edit"
-        #expect(SendPlanner.needsPacing(app: "com.apple.Safari", url: docs))
-        #expect(!SendPlanner.needsPacing(app: "com.google.Chrome", url: docs))
-        #expect(!SendPlanner.needsPacing(app: "com.apple.Safari", url: "https://example.com/docs.google.com"))
-        #expect(!SendPlanner.needsPacing(app: "com.apple.Safari", url: nil))
-        func plan(_ bs: Int, _ text: String, _ pass: Bool) -> SendPlan {
-            SendPlanner.plan(backspaces: bs, text: text, passKey: pass, app: "com.apple.Safari", selection: nil, fixAutocomplete: true, role: "AXTextArea", paced: true)
+        #expect(SendPlanner.pacing(app: "com.apple.Safari", url: docs, inWebContent: true) == P.perCharacter)
+        #expect(SendPlanner.pacing(app: "com.apple.Safari", url: docs, inWebContent: false) == P.perCharacter)
+        #expect(SendPlanner.pacing(app: "com.apple.Safari", url: "https://x.com/home", inWebContent: true) == P.whole)
+        #expect(SendPlanner.pacing(app: "com.apple.Safari", url: "https://example.com/docs.google.com", inWebContent: true) == P.whole)
+        // Thanh địa chỉ của Safari không nằm trong trang web: giữ cách gửi cũ.
+        #expect(SendPlanner.pacing(app: "com.apple.Safari", url: "https://x.com/home", inWebContent: false) == P.none)
+        #expect(SendPlanner.pacing(app: "com.apple.Safari", url: nil, inWebContent: true) == P.whole)
+        #expect(SendPlanner.pacing(app: "com.google.Chrome", url: docs, inWebContent: true) == P.none)
+        func plan(_ bs: Int, _ text: String, _ pass: Bool, _ pacing: P = .perCharacter, sel: Int? = nil) -> SendPlan {
+            SendPlanner.plan(backspaces: bs, text: text, passKey: pass, app: "com.apple.Safari", selection: sel, fixAutocomplete: true, role: "AXTextArea", pacing: pacing)
         }
         #expect(plan(2, "ến", true) == SendPlan(mode: "paced", steps: [.backspace(2), .pause, .text("ế"), .text("n"), .original]))
+        #expect(plan(2, "ến", true, .whole) == SendPlan(mode: "paced", steps: [.backspace(2), .pause, .text("ến"), .original]))
         // Chỉ xoá: vẫn nghỉ, để phím người dùng gõ kế tiếp không chen lên trước phím xoá.
         #expect(plan(1, "", true).steps == [.backspace(1), .pause, .original])
         #expect(plan(0, "ư", false).steps == [.text("ư")])
+        // Ô một dòng của trang web có gợi ý đang bôi chọn: phím xoá đầu tiên chỉ xoá gợi ý.
+        #expect(plan(1, "ô", false, .whole, sel: 3).steps == [.backspace(2), .pause, .text("ô")])
         var seen: Set<String> = []
         _ = typeInto(.browserPage, "tieengs vieetj", modes: &seen)
         #expect(seen == ["plain"])
+        seen = []
+        _ = typeInto(.safariPage, "tieengs vieetj", modes: &seen)
+        #expect(seen == ["paced"])
     }
 
     /// Gõ đè chỉ dùng ở vùng soạn thảo của trang web trong trình duyệt, và chỉ khi được bật.

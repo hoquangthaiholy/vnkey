@@ -304,8 +304,8 @@ final class KeyTap {
         /// Độ dài vùng đang bôi chọn trong ô nhập; nil nếu app không cho biết.
         var selection: Int?
         var note = ""
-        /// Trang cần kiểu gửi `paced` (Google Docs trong Safari).
-        var paced = false
+        /// Kiểu gửi `paced` (trang web trong Safari).
+        var pacing = SendPlanner.Pacing.none
     }
 
     /// Ô đang nhận phím, nhớ lại cho tới khi tiêu điểm có thể đã đổi (chuột, phím tắt, Tab, Enter,
@@ -316,7 +316,7 @@ final class KeyTap {
         var role: String
         /// Ứng dụng có trả lời được câu hỏi về vùng bôi chọn không; sai một lần thì thôi hỏi.
         var canAskSelection: Bool
-        var paced = false
+        var pacing = SendPlanner.Pacing.none
         var created = DispatchTime.now().uptimeNanoseconds
     }
     /// Lưới an toàn: tiêu điểm đôi khi đổi mà không có sự kiện nào báo (trang web tự chuyển ô),
@@ -376,7 +376,7 @@ final class KeyTap {
                     }
                     self.focusCache = c
                 }
-                Log.write(String(format: "FOCUS nền %.2fms app=%@ role=%@%@%@", ms, c.app, c.role, c.paced ? " paced" : "", current ? "" : " (bỏ: tiêu điểm đã đổi)"))
+                Log.write(String(format: "FOCUS nền %.2fms app=%@ role=%@%@%@", ms, c.app, c.role, c.pacing == .none ? "" : " paced=\(c.pacing)", current ? "" : " (bỏ: tiêu điểm đã đổi)"))
             }
         }
     }
@@ -405,42 +405,44 @@ final class KeyTap {
         }
         // Chỉ hỏi vùng chọn ở ô một dòng, và không hỏi Spotlight (nó không báo gợi ý qua vùng chọn).
         c.canAskSelection = SendPlanner.shouldAskSelection(app: c.app, role: c.role)
-        if SendPlanner.pacedApps.contains(c.app) { c.paced = SendPlanner.needsPacing(app: c.app, url: pageURL(of: el)) }
+        if SendPlanner.pacedApps.contains(c.app) {
+            c.pacing = SendPlanner.pacing(app: c.app, url: windowURL(of: el), inWebContent: isInWebContent(el))
+        }
         return c
     }
 
-    /// Địa chỉ trang chứa ô đang nhận phím: `AXDocument` của cửa sổ, không có thì `AXURL` của vùng web bao ngoài
-    /// (bỏ qua khung con "about:blank" như ô nhận phím ẩn của Google Docs). Chỉ gọi cho ứng dụng trong `pacedApps`.
-    private static func pageURL(of el: AXUIElement) -> String? {
+    /// Địa chỉ trang đang mở trong cửa sổ chứa ô nhận phím (`AXDocument` của cửa sổ; Safari trả lời, đã thấy
+    /// 2026-11-30). Chỉ gọi cho ứng dụng trong `pacedApps`.
+    private static func windowURL(of el: AXUIElement) -> String? {
         var ref: CFTypeRef?
-        if AXUIElementCopyAttributeValue(el, kAXWindowAttribute as CFString, &ref) == .success, let w = ref,
+        guard AXUIElementCopyAttributeValue(el, kAXWindowAttribute as CFString, &ref) == .success, let w = ref,
             CFGetTypeID(w) == AXUIElementGetTypeID()
-        {
-            let window = w as! AXUIElement
-            AXUIElementSetMessagingTimeout(window, 0.1)
-            var doc: CFTypeRef?
-            if AXUIElementCopyAttributeValue(window, kAXDocumentAttribute as CFString, &doc) == .success,
-                let s = doc as? String, !s.isEmpty
-            {
-                return s
-            }
-        }
+        else { return nil }
+        let window = w as! AXUIElement
+        AXUIElementSetMessagingTimeout(window, 0.1)
+        var doc: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXDocumentAttribute as CFString, &doc) == .success else { return nil }
+        return doc as? String
+    }
+
+    /// Ô nằm trong nội dung trang web: chính nó hoặc một phần tử bao ngoài là `AXWebArea`. Thanh địa chỉ và các ô của
+    /// chính trình duyệt thì không. Chỉ gọi cho ứng dụng trong `pacedApps`, lúc tra cứu ô (thường ở luồng nền).
+    private static func isInWebContent(_ el: AXUIElement) -> Bool {
         var node = el
-        for _ in 0..<12 {
-            var url: CFTypeRef?
-            if AXUIElementCopyAttributeValue(node, "AXURL" as CFString, &url) == .success, let u = url as? URL,
-                let host = u.host, !host.isEmpty
-            {
-                return u.absoluteString
+        for _ in 0..<40 {
+            var role: CFTypeRef?
+            if AXUIElementCopyAttributeValue(node, kAXRoleAttribute as CFString, &role) == .success, let r = role as? String {
+                if r == "AXWebArea" { return true }
+                if r == "AXWindow" || r == "AXApplication" { return false }
             }
             var parent: CFTypeRef?
             guard AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parent) == .success, let p = parent,
                 CFGetTypeID(p) == AXUIElementGetTypeID()
-            else { return nil }
+            else { return false }
             node = p as! AXUIElement
             AXUIElementSetMessagingTimeout(node, 0.1)
         }
-        return nil
+        return false
     }
 
     /// Ô đang thực sự nhận phím. Khác với app "ở trước": Spotlight và các bảng nổi
@@ -460,7 +462,7 @@ final class KeyTap {
             note = "lookup"
             askedAX = true
         }
-        var f = Focus(app: focusCache!.app, role: focusCache!.role, selection: nil, note: note, paced: focusCache!.paced)
+        var f = Focus(app: focusCache!.app, role: focusCache!.role, selection: nil, note: note, pacing: focusCache!.pacing)
         guard let el = focusCache!.element, focusCache!.canAskSelection else { return f }
         askedAX = true
         var range: CFTypeRef?
@@ -478,10 +480,10 @@ final class KeyTap {
     private func send(_ out: Output, original: CGEvent?, _ proxy: CGEventTapProxy) {
         // Chỉ hỏi Accessibility khi sắp xoá lùi: đó là lúc gợi ý tự điền có thể làm hỏng kết quả.
         // Không xoá lùi thì không hỏi lại; trang cần kiểu `paced` hay không lấy từ lần tra cứu đã nhớ.
-        let f = out.backspaces > 0 && fixAutocomplete ? focus() : Focus(app: frontApp, paced: focusCache?.paced ?? false)
+        let f = out.backspaces > 0 && fixAutocomplete ? focus() : Focus(app: frontApp, pacing: focusCache?.pacing ?? .none)
         let plan = SendPlanner.plan(
             backspaces: out.backspaces, text: out.text, passKey: out.passKey, app: f.app, selection: f.selection,
-            fixAutocomplete: fixAutocomplete, role: f.role, overwrite: overwriteInBrowsers, paced: f.paced)
+            fixAutocomplete: fixAutocomplete, role: f.role, overwrite: overwriteInBrowsers, pacing: f.pacing)
         Log.write(
             "  SEND mode=\(plan.mode) \(plan.steps) focus=\(f.app) role=\(f.role) sel=\(f.selection.map(String.init) ?? "nil") \(f.note)"
         )

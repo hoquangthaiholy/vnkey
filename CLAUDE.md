@@ -112,16 +112,19 @@ Hợp đồng giữa engine và app là `Output { backspaces, text, passKey }`. 
   lại gõ ở ứng dụng khác bằng kiểu `plain`: CHƯA tách được thay đổi nào có tác dụng, và `overwrite` chưa đủ dữ liệu để
   bật mặc định. Ứng dụng Gemini cho macOS (`com.google.GeminiMacOS`) và web app của Chrome
   (`com.google.Chrome.app.*`, `role=?`) không thuộc diện `overwrite`.
-- Google Docs trong Safari (người dùng báo 2026-11-30: "toio" ra "to", Chrome không bị). Đo bằng `VNKey --ax-send`
-  (`AXProbe.sendVariants`: tự gõ mỗi dòng một kiểu gửi, người dùng chép kết quả lại vì nội dung Docs không đọc được
-  qua Trợ năng, `VERIFY` ở đó luôn LỆCH): trang chỉ lấy MỘT ký tự của mỗi sự kiện chữ, và ký tự phát ngay sau phím xoá
-  lùi chen lên TRƯỚC phím xoá (cả phím chữ thường). Nghỉ 15 ms sau phím xoá thì đúng, 5 ms thì chưa; `emptyChar`,
-  `overwrite`, đổi mã phím chở chữ không giúp. Bản sửa: kiểu gửi `paced` (`SendPlanner.needsPacing`: Safari + trang
-  `docs.google.com`, địa chỉ hỏi qua `AXDocument` của cửa sổ lúc tra cứu ô): xoá, nghỉ 30 ms, mỗi ký tự một sự kiện.
-  Phần nghỉ nằm NGOÀI callback: `KeyTap.drainPaced` phát theo hàng đợi và giữ lại phím người dùng gõ trong lúc chờ.
-  Người dùng xác nhận 2026-11-30 gõ đúng trong Google Docs ở Safari (nhật ký có `SEND mode=paced`, tức Safari trả
-  `AXDocument`), nhưng mới 4 lần gửi và chưa lần nào phải giữ phím (`PACED giữ phím`: gõ lăn tay trong 30 ms chờ);
-  Sheets / Slides chưa thử.
+- Trang web trong Safari (người dùng báo 2026-11-30: Google Docs "toio" ra "to", rồi X và Gemini; Chrome không bị).
+  Ký tự phát ngay sau phím xoá lùi chen lên TRƯỚC phím xoá (cả phím chữ thường); ở X / Gemini `VERIFY LỆCH` cho thấy
+  chữ trên màn hình không đổi sau mỗi lần sửa (12/12 lần, kiểu `plain`). Riêng Google Docs còn chỉ lấy MỘT ký tự của
+  mỗi sự kiện chữ. Đo trên Google Docs bằng `VNKey --ax-send` (`AXProbe.sendVariants`: tự gõ mỗi dòng một kiểu gửi,
+  người dùng chép kết quả lại vì nội dung Docs không đọc được qua Trợ năng, `VERIFY` ở đó luôn LỆCH): nghỉ 15 ms sau
+  phím xoá thì đúng, 5 ms thì chưa; `emptyChar`, `overwrite`, đổi mã phím chở chữ không giúp. Không rõ lỗi có từ bao
+  giờ (nhật ký thường tắt; 2026-11-26/27 còn vài dòng `VERIFY khớp` kiểu `plain` ở Safari).
+  Bản sửa: kiểu gửi `paced` (`SendPlanner.pacing`): xoá, nghỉ 30 ms, rồi phát chữ; áp cho ô nằm trong nội dung trang
+  web của Safari (có `AXWebArea` bao ngoài; thanh địa chỉ giữ cách cũ), và mỗi ký tự một sự kiện ở `docs.google.com`
+  (địa chỉ hỏi qua `AXDocument` của cửa sổ). Phần nghỉ nằm NGOÀI callback: `KeyTap.drainPaced` phát theo hàng đợi và
+  giữ lại phím người dùng gõ trong lúc chờ. Người dùng xác nhận 2026-11-30 gõ đúng trong Google Docs (4 lần gửi, chưa
+  lần nào phải giữ phím: `PACED giữ phím`). X, Gemini và các trang khác với kiểu `paced` CHƯA kiểm chứng; Sheets /
+  Slides chưa thử. Kiểu `overwrite` không còn tác dụng ở Safari (paced đi trước).
 - Khi bật nhật ký, sau mỗi lần sửa chữ VNKey đọc lại ô nhập và ghi `VERIFY khớp` / `VERIFY LỆCH`. Tìm
   `VERIFY LỆCH` trước tiên khi người dùng báo chữ ra sai: nó chỉ đúng phím gây lệch.
 
