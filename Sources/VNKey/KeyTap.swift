@@ -3,7 +3,7 @@ import VNEngine
 import VNKeyCore
 
 /// Đánh dấu sự kiện do chính VNKey phát ra để không xử lý lại.
-private let kMagic: Int64 = 0x564E_4B59
+let kMagic: Int64 = 0x564E_4B59
 
 private func tapCallback(
     proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, refcon: UnsafeMutableRawPointer?
@@ -144,7 +144,16 @@ final class KeyTap {
             keySeq += 1
             let t0 = DispatchTime.now().uptimeNanoseconds
             let epochBefore = focusEpoch
-            let pass = keyDown(proxy, event)
+            var pass = keyDown(proxy, event)
+            // Kiểu `paced` đang chờ phát nốt: phím này phải đi SAU các bước còn chờ, nên giữ lại rồi phát theo hàng.
+            if pass, pacedRunning {
+                if let copy = event.copy() {
+                    copy.setIntegerValueField(.eventSourceUserData, value: kMagic)
+                    pacedQueue.append(.event(copy))
+                    Log.write("  PACED giữ phím, hàng đợi \(pacedQueue.count)")
+                    pass = false
+                }
+            }
             // Phím vừa làm tiêu điểm có thể đổi (⌘Space mở Spotlight, Tab, Enter…) thì CHƯA tra cứu:
             // ô mới chưa kịp nhận tiêu điểm, tra bây giờ sẽ nhớ nhầm ô cũ. Đợi phím thường kế tiếp.
             if focusEpoch == epochBefore { prefetchFocus() }
@@ -295,6 +304,8 @@ final class KeyTap {
         /// Độ dài vùng đang bôi chọn trong ô nhập; nil nếu app không cho biết.
         var selection: Int?
         var note = ""
+        /// Trang cần kiểu gửi `paced` (Google Docs trong Safari).
+        var paced = false
     }
 
     /// Ô đang nhận phím, nhớ lại cho tới khi tiêu điểm có thể đã đổi (chuột, phím tắt, Tab, Enter,
@@ -305,6 +316,7 @@ final class KeyTap {
         var role: String
         /// Ứng dụng có trả lời được câu hỏi về vùng bôi chọn không; sai một lần thì thôi hỏi.
         var canAskSelection: Bool
+        var paced = false
         var created = DispatchTime.now().uptimeNanoseconds
     }
     /// Lưới an toàn: tiêu điểm đôi khi đổi mà không có sự kiện nào báo (trang web tự chuyển ô),
@@ -364,7 +376,7 @@ final class KeyTap {
                     }
                     self.focusCache = c
                 }
-                Log.write(String(format: "FOCUS nền %.2fms app=%@ role=%@%@", ms, c.app, c.role, current ? "" : " (bỏ: tiêu điểm đã đổi)"))
+                Log.write(String(format: "FOCUS nền %.2fms app=%@ role=%@%@%@", ms, c.app, c.role, c.paced ? " paced" : "", current ? "" : " (bỏ: tiêu điểm đã đổi)"))
             }
         }
     }
@@ -393,7 +405,42 @@ final class KeyTap {
         }
         // Chỉ hỏi vùng chọn ở ô một dòng, và không hỏi Spotlight (nó không báo gợi ý qua vùng chọn).
         c.canAskSelection = SendPlanner.shouldAskSelection(app: c.app, role: c.role)
+        if SendPlanner.pacedApps.contains(c.app) { c.paced = SendPlanner.needsPacing(app: c.app, url: pageURL(of: el)) }
         return c
+    }
+
+    /// Địa chỉ trang chứa ô đang nhận phím: `AXDocument` của cửa sổ, không có thì `AXURL` của vùng web bao ngoài
+    /// (bỏ qua khung con "about:blank" như ô nhận phím ẩn của Google Docs). Chỉ gọi cho ứng dụng trong `pacedApps`.
+    private static func pageURL(of el: AXUIElement) -> String? {
+        var ref: CFTypeRef?
+        if AXUIElementCopyAttributeValue(el, kAXWindowAttribute as CFString, &ref) == .success, let w = ref,
+            CFGetTypeID(w) == AXUIElementGetTypeID()
+        {
+            let window = w as! AXUIElement
+            AXUIElementSetMessagingTimeout(window, 0.1)
+            var doc: CFTypeRef?
+            if AXUIElementCopyAttributeValue(window, kAXDocumentAttribute as CFString, &doc) == .success,
+                let s = doc as? String, !s.isEmpty
+            {
+                return s
+            }
+        }
+        var node = el
+        for _ in 0..<12 {
+            var url: CFTypeRef?
+            if AXUIElementCopyAttributeValue(node, "AXURL" as CFString, &url) == .success, let u = url as? URL,
+                let host = u.host, !host.isEmpty
+            {
+                return u.absoluteString
+            }
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parent) == .success, let p = parent,
+                CFGetTypeID(p) == AXUIElementGetTypeID()
+            else { return nil }
+            node = p as! AXUIElement
+            AXUIElementSetMessagingTimeout(node, 0.1)
+        }
+        return nil
     }
 
     /// Ô đang thực sự nhận phím. Khác với app "ở trước": Spotlight và các bảng nổi
@@ -413,7 +460,7 @@ final class KeyTap {
             note = "lookup"
             askedAX = true
         }
-        var f = Focus(app: focusCache!.app, role: focusCache!.role, selection: nil, note: note)
+        var f = Focus(app: focusCache!.app, role: focusCache!.role, selection: nil, note: note, paced: focusCache!.paced)
         guard let el = focusCache!.element, focusCache!.canAskSelection else { return f }
         askedAX = true
         var range: CFTypeRef?
@@ -430,13 +477,32 @@ final class KeyTap {
 
     private func send(_ out: Output, original: CGEvent?, _ proxy: CGEventTapProxy) {
         // Chỉ hỏi Accessibility khi sắp xoá lùi: đó là lúc gợi ý tự điền có thể làm hỏng kết quả.
-        let f = out.backspaces > 0 && fixAutocomplete ? focus() : Focus(app: frontApp)
+        // Không xoá lùi thì không hỏi lại; trang cần kiểu `paced` hay không lấy từ lần tra cứu đã nhớ.
+        let f = out.backspaces > 0 && fixAutocomplete ? focus() : Focus(app: frontApp, paced: focusCache?.paced ?? false)
         let plan = SendPlanner.plan(
             backspaces: out.backspaces, text: out.text, passKey: out.passKey, app: f.app, selection: f.selection,
-            fixAutocomplete: fixAutocomplete, role: f.role, overwrite: overwriteInBrowsers)
+            fixAutocomplete: fixAutocomplete, role: f.role, overwrite: overwriteInBrowsers, paced: f.paced)
         Log.write(
             "  SEND mode=\(plan.mode) \(plan.steps) focus=\(f.app) role=\(f.role) sel=\(f.selection.map(String.init) ?? "nil") \(f.note)"
         )
+        // Kiểu `paced`, hoặc một lần gửi `paced` trước đó còn chờ: xếp hàng, không phát ngay trong callback.
+        if plan.mode == "paced" || pacedRunning {
+            for step in plan.steps {
+                if step == .original {
+                    if let copy = original?.copy() {
+                        copy.setIntegerValueField(.eventSourceUserData, value: kMagic)
+                        pacedQueue.append(.event(copy))
+                    }
+                } else {
+                    pacedQueue.append(.step(step))
+                }
+            }
+            if !pacedRunning {
+                pacedRunning = true
+                drainPaced()
+            }
+            return
+        }
         let arrow: CGEventFlags = [.maskNumericPad, .maskSecondaryFn]
         for step in plan.steps {
             switch step {
@@ -445,6 +511,7 @@ final class KeyTap {
             case .backspace(let n): for _ in 0..<n { postKey(51, proxy) }
             case .selectLeft(let n): for _ in 0..<n { postKey(123, proxy, flags: arrow.union(.maskShift)) }
             case .text(let t): postText(t, proxy)
+            case .pause: break  // chỉ có ở kiểu `paced`, đã rẽ sang hàng đợi ở trên
             case .original:
                 if let copy = original?.copy() {
                     copy.setIntegerValueField(.eventSourceUserData, value: kMagic)
@@ -453,6 +520,49 @@ final class KeyTap {
             }
         }
         verifyScreen(mode: plan.mode)
+    }
+
+    private enum PacedItem {
+        case step(SendStep)
+        /// Bản sao phím của người dùng (đã gắn `kMagic`), phát lại đúng thứ tự.
+        case event(CGEvent)
+    }
+    private var pacedQueue: [PacedItem] = []
+    private var pacedRunning = false
+
+    /// Phát các bước đang chờ của kiểu `paced` cho tới bước nghỉ kế tiếp, rồi hẹn chạy tiếp. Chạy trên luồng chính
+    /// (lần đầu ngay trong callback của tap, chỉ phát vài sự kiện; phần nghỉ nằm ngoài callback). Phát thẳng vào luồng
+    /// sự kiện của phiên vì `proxy` của callback không còn dùng được sau khi nó trả về.
+    private func drainPaced() {
+        func emit(_ code: CGKeyCode, text: String? = nil, flags: CGEventFlags = []) {
+            let units = text.map { Array($0.utf16) } ?? []
+            for down in [true, false] {
+                guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
+                e.flags = flags
+                if !units.isEmpty {
+                    e.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+                    e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                }
+                e.setIntegerValueField(.eventSourceUserData, value: kMagic)
+                e.post(tap: .cgSessionEventTap)
+            }
+        }
+        let arrow: CGEventFlags = [.maskNumericPad, .maskSecondaryFn]
+        while !pacedQueue.isEmpty {
+            switch pacedQueue.removeFirst() {
+            case .event(let e): e.post(tap: .cgSessionEventTap)
+            case .step(.pause):
+                DispatchQueue.main.asyncAfter(deadline: .now() + SendPlanner.pacedPause) { [weak self] in self?.drainPaced() }
+                return
+            case .step(.arrowLeft): emit(123, flags: arrow)
+            case .step(.arrowRight): emit(124, flags: arrow)
+            case .step(.backspace(let n)): for _ in 0..<n { emit(51) }
+            case .step(.selectLeft(let n)): for _ in 0..<n { emit(123, flags: arrow.union(.maskShift)) }
+            case .step(.text(let t)): emit(CGKeyCode(held.carrier), text: t)
+            case .step(.original): break  // đã đổi thành `.event` lúc xếp hàng
+            }
+        }
+        pacedRunning = false
     }
 
     /// Khi bật nhật ký: sau một lần sửa chữ, đọc lại nội dung ô nhập ở luồng nền và ghi `VERIFY` nếu

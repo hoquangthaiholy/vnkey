@@ -161,6 +161,76 @@ enum AXProbe {
         try? body.write(to: url, atomically: true, encoding: .utf8)
     }
 
+    /// `VNKey --ax-send <tệp> [--wait-front giây]`: thử các KIỂU GỬI "xoá lùi + chữ" vào ô đang nhận phím của trình duyệt
+    /// ở trước, không qua engine (sự kiện gắn `kMagic` nên tap của VNKey đang chạy cho đi thẳng). Mỗi kiểu một dòng:
+    /// gõ nhãn + " toi" bằng phím thường, phát chuỗi sự kiện của kiểu đó, rồi Enter. Kiểu nào chạy đúng thì dòng đó ra
+    /// "<nhãn> tôi". Dùng khi một trang (Google Docs trong Safari, 2026-11-30) nhận sai chuỗi sửa chữ mà không đọc lại
+    /// được nội dung qua Trợ năng: người dùng chép kết quả trên trang gửi lại. Khác đường thật ở một điểm: phát bằng
+    /// `post(tap: .cgSessionEventTap)` từ ngoài callback chứ không phải `tapPostEvent`; dòng "a" lặp lại đúng kiểu
+    /// `plain` để đối chứng.
+    static func sendVariants(waitFront: Double, allowed: Set<String>, into url: URL) {
+        let source = CGEventSource(stateID: .hidSystemState)
+        func front() -> Bool {
+            NSWorkspace.shared.frontmostApplication?.bundleIdentifier.map(allowed.contains) ?? false
+        }
+        let deadline = Date().addingTimeInterval(waitFront)
+        var steady = 0
+        while steady < 4 {
+            if Date() > deadline {
+                try? "HẾT GIỜ: trình duyệt không ở phía trước\n".write(to: url, atomically: true, encoding: .utf8)
+                return
+            }
+            steady = front() ? steady + 1 : 0
+            Thread.sleep(forTimeInterval: 1)
+        }
+        func key(_ code: CGKeyCode, text: String? = nil, flags: CGEventFlags = []) {
+            let units = text.map { Array($0.utf16) } ?? []
+            for down in [true, false] {
+                guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
+                e.flags = flags
+                if !units.isEmpty {
+                    e.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+                    e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                }
+                e.setIntegerValueField(.eventSourceUserData, value: kMagic)
+                e.post(tap: .cgSessionEventTap)
+            }
+        }
+        func pause(_ ms: Double) { Thread.sleep(forTimeInterval: ms / 1000) }
+        func bs(_ n: Int, gap: Double = 0) { for _ in 0..<n { key(51); if gap > 0 { pause(gap) } } }
+        let codes: [Character: CGKeyCode] = [
+            "a": 0, "b": 11, "c": 8, "d": 2, "e": 14, "f": 3, "g": 5, "h": 4, "i": 34, "j": 38, "k": 40, "l": 37, "t": 17, "o": 31, " ": 49,
+            "m": 46, "n": 45, "p": 35, "q": 12, "s": 1, "x": 7, "z": 6,
+        ]
+        let shiftLeft: CGEventFlags = [.maskNumericPad, .maskSecondaryFn, .maskShift]
+        // Vòng 1 (2026-11-30, Google Docs trong Safari): chỉ xoá thì đúng; chỉ chữ "ôi" thì ra có "ô" (trang lấy MỘT ký tự
+        // mỗi sự kiện); xoá 2 + chữ liền nhau ra "to" (chữ chen lên trước phím xoá); nghỉ 40 ms giữa xoá và chữ thì đúng
+        // thứ tự. emptyChar, overwrite, đổi mã phím chở chữ đều không giúp. Vòng 2: tìm khoảng nghỉ nhỏ nhất.
+        let variants: [(String, () -> Void)] = [
+            ("m", { bs(2); pause(40); key(0, text: "ô"); pause(40); key(0, text: "i") }),
+            ("n", { bs(2); pause(15); key(0, text: "ô"); pause(15); key(0, text: "i") }),
+            ("p", { bs(2); pause(5); key(0, text: "ô"); pause(5); key(0, text: "i") }),
+            ("q", { bs(2); pause(40); key(0, text: "ô"); key(0, text: "i") }),  // không nghỉ giữa hai ký tự
+            ("s", { for _ in 0..<2 { key(123, flags: shiftLeft) }; pause(40); key(0, text: "ô"); pause(40); key(0, text: "i") }),
+            ("x", { bs(2); key(7, text: "x") }),  // phím chữ thường ngay sau phím xoá: "tx" là đúng thứ tự
+            ("z", { bs(2); pause(15); key(0, text: "ô"); pause(15); key(0, text: "i"); key(45, text: "n") }),  // gõ lăn tay
+        ]
+        var done = 0
+        for (label, run) in variants {
+            guard front() else { break }
+            for ch in label + " toi" {
+                key(codes[ch]!, text: String(ch))
+                pause(70)
+            }
+            run()
+            pause(500)
+            key(36)
+            pause(300)
+            done += 1
+        }
+        try? "đã phát \(done)/\(variants.count) kiểu\n".write(to: url, atomically: true, encoding: .utf8)
+    }
+
     /// Đợi tới khi ô đang nhận phím là ô nhập có ít nhất 8 ký tự (tối đa `wait` giây), rồi ghi báo cáo.
     static func run(into url: URL, wait: Double) {
         let deadline = Date().addingTimeInterval(wait)

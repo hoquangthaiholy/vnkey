@@ -51,6 +51,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--ax-send"), i + 1 < CommandLine.arguments.count {
+            let out = URL(fileURLWithPath: CommandLine.arguments[i + 1])
+            let wait = CommandLine.arguments.firstIndex(of: "--wait-front").flatMap { $0 + 1 < CommandLine.arguments.count ? Double(CommandLine.arguments[$0 + 1]) : nil } ?? 30
+            DispatchQueue.global().async {
+                AXProbe.sendVariants(waitFront: wait, allowed: SendPlanner.overwriteApps, into: out)
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+            return
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--ax-enhance"), i + 1 < CommandLine.arguments.count {
             AXProbe.enhance(Proofing.enhancedBrowsers, into: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
             NSApp.terminate(nil)

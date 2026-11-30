@@ -223,6 +223,9 @@ struct Field {
         case browser
         /// Vùng soạn thảo nhiều dòng trong trang web: không có gợi ý nối đuôi.
         case browserPage
+        /// Google Docs trong Safari (đo 2026-11-30 bằng `VNKey --ax-send`): mỗi sự kiện chữ chỉ lấy MỘT ký tự, và phím
+        /// xoá lùi được xử lý trễ: ký tự tới ngay sau nó (chưa nghỉ) chen lên trước.
+        case docsSafari
     }
 
     let kind: Kind
@@ -230,6 +233,7 @@ struct Field {
     var caret = 0  // tính theo ký tự, từ đầu
     var suggestion = false  // kiểu Spotlight
     var selected = ""  // kiểu trình duyệt: phần gợi ý đang bôi chọn sau con trỏ
+    var lateBackspaces = 0  // Google Docs trong Safari: phím xoá đã nhận nhưng chưa thi hành
     var marked = 0  // số ký tự ngay TRƯỚC con trỏ đang được bôi chọn bằng ⇧←; chữ gõ vào sẽ đè lên
 
     var app: String {
@@ -237,11 +241,28 @@ struct Field {
         case .plain: return "com.apple.TextEdit"
         case .spotlight: return "com.apple.campo"
         case .browser, .browserPage: return "com.google.Chrome"
+        case .docsSafari: return "com.apple.Safari"
         }
     }
     var role: String {
-        if case .browserPage = kind { return "AXTextArea" }
-        return "AXTextField"
+        switch kind {
+        case .browserPage, .docsSafari: return "AXTextArea"
+        default: return "AXTextField"
+        }
+    }
+    var paced: Bool {
+        if case .docsSafari = kind { return SendPlanner.needsPacing(app: app, url: "https://docs.google.com/document/d/x/edit") }
+        return false
+    }
+
+    /// Một nhịp nghỉ (hoặc khoảng giữa hai phím của người dùng): các phím xoá còn treo được thi hành.
+    mutating func settle() {
+        let n = lateBackspaces
+        lateBackspaces = 0
+        for _ in 0..<n where caret > 0 {
+            caret -= 1
+            text.remove(at: index)
+        }
     }
     /// Điều Accessibility báo về vùng chọn; nil khi app quyết định không hỏi (như KeyTap.focus).
     var axSelection: Int? { SendPlanner.shouldAskSelection(app: app, role: role) ? selected.count : nil }
@@ -251,6 +272,8 @@ struct Field {
     mutating func selectLeft() { marked = min(caret, marked + 1) }
 
     mutating func insert(_ s: String) {
+        var s = s
+        if case .docsSafari = kind { s = String(s.prefix(1)) }
         selected = ""
         for _ in 0..<marked {
             caret -= 1
@@ -261,13 +284,14 @@ struct Field {
         caret += s.count
         guard caret == text.count, let last = s.last, last.isLetter else { suggestion = false; return }
         switch kind {
-        case .plain, .browserPage: break
+        case .plain, .browserPage, .docsSafari: break
         case .spotlight: suggestion = true
         case .browser: selected = "gợiý"
         }
     }
 
     mutating func backspace() {
+        if case .docsSafari = kind { lateBackspaces += 1; return }
         if !selected.isEmpty { selected = ""; return }
         if suggestion { suggestion = false; return }
         guard caret > 0 else { return }
@@ -291,10 +315,15 @@ struct Field {
 }
 
 /// Gõ một chuỗi phím qua engine và kế hoạch gửi, áp lên ô nhập giả. "<" = Backspace.
-func typeInto(_ kind: Field.Kind, _ keys: String, fix: Bool = true, overwrite: Bool = false, modes: UnsafeMutablePointer<Set<String>>? = nil) -> String {
+func typeInto(
+    _ kind: Field.Kind, _ keys: String, fix: Bool = true, overwrite: Bool = false, paced: Bool = true,
+    modes: UnsafeMutablePointer<Set<String>>? = nil
+) -> String {
     let engine = Engine()
     var field = Field(kind: kind)
+    defer { field.settle() }
     for ch in keys {
+        field.settle()  // giữa hai phím của người dùng luôn có đủ thời gian
         func original() { if ch == "<" { field.backspace() } else { field.insert(String(ch)) } }
         var out: Output
         if ch == "<" {  // giống hệt nhánh .backspace trong KeyTap.keyDown
@@ -311,7 +340,8 @@ func typeInto(_ kind: Field.Kind, _ keys: String, fix: Bool = true, overwrite: B
         if out.isPass { original(); continue }
         let plan = SendPlanner.plan(
             backspaces: out.backspaces, text: out.text, passKey: out.passKey, app: field.app,
-            selection: out.backspaces > 0 && fix ? field.axSelection : nil, fixAutocomplete: fix, role: field.role, overwrite: overwrite)
+            selection: out.backspaces > 0 && fix ? field.axSelection : nil, fixAutocomplete: fix, role: field.role, overwrite: overwrite,
+            paced: paced && field.paced)
         modes?.pointee.insert(plan.mode)
         for step in plan.steps {
             switch step {
@@ -321,9 +351,11 @@ func typeInto(_ kind: Field.Kind, _ keys: String, fix: Bool = true, overwrite: B
             case .selectLeft(let n): for _ in 0..<n { field.selectLeft() }
             case .text(let t): if t == SendPlanner.emptyChar { field.selected = ""; field.text.insert(contentsOf: t, at: field.text.index(field.text.startIndex, offsetBy: field.caret)); field.caret += 1 } else { field.insert(t) }
             case .original: original()
+            case .pause: field.settle()
             }
         }
     }
+    field.settle()
     return field.text
 }
 
@@ -369,6 +401,38 @@ func typeInto(_ kind: Field.Kind, _ keys: String, fix: Bool = true, overwrite: B
     /// Kiểu thử nghiệm "bôi chọn rồi gõ đè" ở vùng soạn thảo của trang web: chữ ra y như kiểu xoá lùi.
     @Test(arguments: cases) func browserPageOverwrite(keys: String, want: String) {
         #expect(typeInto(.browserPage, keys, overwrite: true) == want)
+    }
+
+    /// Google Docs trong Safari: xoá, nghỉ, rồi mỗi ký tự một sự kiện.
+    @Test(arguments: cases) func googleDocsInSafari(keys: String, want: String) {
+        #expect(typeInto(.docsSafari, keys) == want)
+    }
+
+    /// Đối chứng: không có kiểu `paced` thì mô hình phải ra đúng những gì người dùng thấy trong Google Docs (2026-11-30).
+    @Test(arguments: [
+        ("toio", "to"), ("cos", "co"), ("theer", "the"), ("gox", "go"), ("tieensg", "tieg"), ("vieejt", "viet"), ("binfh", "bih"),
+        ("thuonwgf", "th"),
+    ])
+    func docsModelReproducesOriginalBug(keys: String, want: String) {
+        #expect(typeInto(.docsSafari, keys, paced: false) == want)
+    }
+
+    @Test func pacedScope() {
+        let docs = "https://docs.google.com/document/d/abc/edit"
+        #expect(SendPlanner.needsPacing(app: "com.apple.Safari", url: docs))
+        #expect(!SendPlanner.needsPacing(app: "com.google.Chrome", url: docs))
+        #expect(!SendPlanner.needsPacing(app: "com.apple.Safari", url: "https://example.com/docs.google.com"))
+        #expect(!SendPlanner.needsPacing(app: "com.apple.Safari", url: nil))
+        func plan(_ bs: Int, _ text: String, _ pass: Bool) -> SendPlan {
+            SendPlanner.plan(backspaces: bs, text: text, passKey: pass, app: "com.apple.Safari", selection: nil, fixAutocomplete: true, role: "AXTextArea", paced: true)
+        }
+        #expect(plan(2, "ến", true) == SendPlan(mode: "paced", steps: [.backspace(2), .pause, .text("ế"), .text("n"), .original]))
+        // Chỉ xoá: vẫn nghỉ, để phím người dùng gõ kế tiếp không chen lên trước phím xoá.
+        #expect(plan(1, "", true).steps == [.backspace(1), .pause, .original])
+        #expect(plan(0, "ư", false).steps == [.text("ư")])
+        var seen: Set<String> = []
+        _ = typeInto(.browserPage, "tieengs vieetj", modes: &seen)
+        #expect(seen == ["plain"])
     }
 
     /// Gõ đè chỉ dùng ở vùng soạn thảo của trang web trong trình duyệt, và chỉ khi được bật.

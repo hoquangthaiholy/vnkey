@@ -118,6 +118,9 @@ public enum SendStep: Equatable {
     case text(String)
     /// Phát lại phím gốc của người dùng.
     case original
+    /// Nghỉ `SendPlanner.pacedPause` rồi mới phát các bước sau (kiểu `paced`). Không nghỉ trong callback của tap:
+    /// `KeyTap` xếp các bước còn lại vào hàng đợi và giữ luôn những phím người dùng gõ trong lúc chờ.
+    case pause
 }
 
 public struct SendPlan: Equatable {
@@ -143,6 +146,21 @@ public enum SendPlanner {
     /// Trình duyệt: nơi kiểu "bôi chọn rồi gõ đè" được dùng cho vùng soạn thảo của trang web (khi người dùng bật).
     public static let overwriteApps: Set<String> = emptyCharApps.subtracting(["com.microsoft.Excel"])
 
+    /// Google Docs / Sheets / Slides trong Safari (người dùng báo 2026-11-30, đo bằng `VNKey --ax-send` trên Google Docs):
+    /// (1) trang chỉ lấy MỘT ký tự của mỗi sự kiện chữ ("ôi" ra "ô"); (2) ký tự phát ngay sau phím xoá lùi chen lên
+    /// TRƯỚC phím xoá ("toi" + xoá 2 + "ôi" ra "to"), kể cả phím chữ thường. Nghỉ 15 ms giữa xoá và chữ thì đúng thứ
+    /// tự, 5 ms thì chưa; các ký tự nối nhau không cần nghỉ. Chrome không bị.
+    public static let pacedApps: Set<String> = ["com.apple.Safari", "com.apple.SafariTechnologyPreview"]
+    public static let pacedHosts: Set<String> = ["docs.google.com"]
+    /// Khoảng nghỉ sau phím xoá lùi ở kiểu `paced` (giây): gấp đôi mức 15 ms đã đo là đủ.
+    public static let pacedPause = 0.03
+
+    /// - Parameter url: địa chỉ trang đang mở trong cửa sổ có ô nhận phím, nil nếu không hỏi được.
+    public static func needsPacing(app: String, url: String?) -> Bool {
+        guard pacedApps.contains(app), let url, let host = URL(string: url)?.host?.lowercased() else { return false }
+        return pacedHosts.contains(host)
+    }
+
     /// Ô nhập một dòng (thanh địa chỉ, ô tìm kiếm): nơi gợi ý tự điền nối đuôi thật sự xuất hiện.
     /// Vùng soạn thảo nhiều dòng và nội dung trang web thì không, nên khỏi tốn công hỏi/sửa ở đó.
     public static func isSuggestionField(role: String) -> Bool {
@@ -160,9 +178,17 @@ public enum SendPlanner {
     ///   - role: vai trò Accessibility của ô đang nhận phím, "?" nếu không biết.
     public static func plan(
         backspaces: Int, text: String, passKey: Bool, app: String, selection: Int?, fixAutocomplete: Bool,
-        role: String = "?", overwrite: Bool = false
+        role: String = "?", overwrite: Bool = false, paced: Bool = false
     ) -> SendPlan {
         var steps: [SendStep] = []
+        if paced {
+            // Xoá, nghỉ một nhịp (cả khi không có chữ theo sau: phím người dùng gõ kế tiếp cũng không được chen lên
+            // trước phím xoá), rồi mỗi ký tự một sự kiện.
+            if backspaces > 0 { steps += [.backspace(backspaces), .pause] }
+            steps += text.map { .text(String($0)) }
+            if passKey { steps.append(.original) }
+            return SendPlan(mode: "paced", steps: steps)
+        }
         var mode = "plain"
         var n = backspaces
         if n > 0, fixAutocomplete {
