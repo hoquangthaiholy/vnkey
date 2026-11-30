@@ -1,5 +1,17 @@
 # Nhật ký thay đổi (CHANGELOG)
 
+## [2.1.3] - 2026-11-30
+VNKey nhớ được từ bạn muốn giữ tiếng Việt, và gõ lại được sau khi lỡ gõ dư phím dấu.
+
+### Sửa lỗi
+- **Từ đã học không được nhớ**: xoá một từ bị trả về tiếng Anh rồi gõ lại ("as" khi bạn muốn "á") chỉ có tác dụng đúng lần đó, lần sau lại ra tiếng Anh. Từ đã học giờ được lưu lại.
+- Xoá một phần của từ vừa bị trả về tiếng Anh rồi gõ lại cho đủ (xoá "s" của "as", gõ lại "s") cũng được hiểu là bạn muốn tiếng Việt.
+- **Gõ dư phím dấu**: gõ "nghijj" (dư một phím j) rồi xoá chữ thừa thì gõ tiếp không ra dấu được nữa. Giờ phần còn lại được hiểu lại như vừa gõ mới.
+- **Trang web trong Safari**: cách gửi chữ "xoá, chờ 30 ms, rồi gõ" của bản 2.1.2 giờ áp cho mọi ô trong trang web, không chỉ Google Docs (X, Gemini cũng mất dấu theo cùng kiểu). Mới được thử trên Google Docs.
+
+### Thay đổi
+- Bảng "Những gì VNKey đã nhớ" có thêm cột "Số lần" vẽ bằng thanh ngang, và cột thứ hai chỉ còn chữ kết quả.
+
 ## [2.1.2] - 2026-11-30
 Sửa lỗi gõ tiếng Việt trong Google Docs ở Safari.
 
