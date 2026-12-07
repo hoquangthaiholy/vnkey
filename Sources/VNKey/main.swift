@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var tap = KeyTap(engine: engine)
     private let hud = HUD()
     private lazy var clipboard = ClipboardController()
+    private let settingsSync = SettingsSync()
     private let proofing = Proofing()
     /// Tạo muộn: chế độ `--snapshot` không được đụng tới mục thanh menu. macOS lưu trạng thái ẩn/hiện của nó
     /// vào cài đặt của app, nên ẩn nó ở bản chụp thử sẽ làm biểu tượng của bản đang chạy biến mất.
@@ -88,6 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             "==== VNKey \(info?["CFBundleShortVersionString"] ?? "?") khởi động, macOS \(ProcessInfo.processInfo.operatingSystemVersionString), AX trusted=\(AXIsProcessTrusted())"
         )
         engine.lexicon = lexicon
+        LexiconCacheStore.load(into: lexicon)
+        engine.deferHabits = true  // ghi thói quen gõ ngoài callback của event tap (`KeyTap`)
         // Biến gõ tắt cần hỏi hệ thống. Được gọi trong callback của event tap, lúc gõ tắt bung ra: cả hai đều rẻ.
         engine.variable = { name in
             switch name {
@@ -174,7 +177,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ticks += 1
             if ticks % 15 == 0 { tap.flushPerf() }  // tổng kết hiệu năng mỗi 30 giây nếu có gõ
             if ticks % 60 == 0 { UsageStore.saveIfNeeded() }  // lưu thói quen gõ mỗi 2 phút nếu có thay đổi
+            if ticks % 150 == 0 { LexiconCacheStore.saveIfNeeded(lexicon) }  // bộ nhớ từ điển mỗi 5 phút
             clipboard.tick(ticks)
+            if ticks % 30 == 5 { settingsSync.run() }  // mỗi phút đối chiếu lại, phòng khi lỡ thông báo của thư mục
             if ticks % 150 == 10 { Updater.shared.checkIfDue() }  // 20 giây sau khi mở, rồi 5 phút xem lại một lần
             let secure = IsSecureEventInputEnabled()
             if secure != lastSecure {
@@ -196,6 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         tap.flushPerf()
         UsageStore.saveIfNeeded(wait: true)
+        LexiconCacheStore.saveIfNeeded(lexicon, wait: true)
         clipboard.flush()
         Log.write("==== VNKey thoát")
         Log.flush()
@@ -312,6 +318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func defaultsChanged() {
         if Thread.isMainThread { applySettings() } else { DispatchQueue.main.async { self.applySettings() } }
+        DispatchQueue.main.async { self.settingsSync.schedule() }  // tự bỏ qua khi đồng bộ đang tắt
     }
 
     private func applySettings() {
@@ -364,6 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tap.restoreHotkey = Hotkey(string: defaults.string(forKey: Key.restoreHotkey) ?? "") ?? .defaultRestore
         tap.clipboardHotkey = Hotkey(string: defaults.string(forKey: Key.clipboardHotkey) ?? "") ?? .defaultClipboard
         if clipboard.applySettings() { DispatchQueue.main.async { self.askAboutCloudCopies() } }
+        if defaults.bool(forKey: Key.settingsSync) { settingsSync.start() } else { settingsSync.stop() }
     }
 
     /// Người dùng vừa tắt đồng bộ: bản đã lên iCloud Drive giữ hay xoá là do họ chọn.

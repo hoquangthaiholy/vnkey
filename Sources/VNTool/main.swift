@@ -124,6 +124,14 @@ case "bench-parts":
     let cold = ms { for w in words { _ = lex.isEnglish(w) } } / 300
     let warm = ms { for w in words { _ = lex.isEnglish(w) } } / 300
     print(String(format: "từ điển, từ chưa gặp: %.3f ms/từ   từ đã nhớ: %.4f ms/từ", cold, warm))
+    // Gợi ý sửa chính tả tiếng Anh (bộ soát lỗi hỏi cho mỗi từ lạ khi bật soát tiếng Anh) và xếp hạng theo ngữ cảnh.
+    print(String(format: "gợi ý tiếng Anh, lần gọi ĐẦU tiên: %.1f ms", ms { _ = lex.englishGuesses("recieve") }))
+    let typos = ["teh", "wierd", "adress", "becuase", "definately", "goverment", "occured", "seperate", "untill", "wich"]
+    var worstGuess = 0.0
+    let guessAvg = ms { for w in typos { worstGuess = max(worstGuess, ms { _ = lex.englishGuesses(w) }) } } / Double(typos.count)
+    print(String(format: "gợi ý tiếng Anh, từ chưa gặp: %.2f ms/từ, chậm nhất %.1f ms", guessAvg, worstGuess))
+    print(String(format: "xếp hạng theo ngữ cảnh (vi), lần ĐẦU: %.1f ms", ms { _ = lex.rank(["được"], after: ["tôi"], typed: "đươc") }))
+    print(String(format: "xếp hạng theo ngữ cảnh (vi), lần sau: %.1f ms", ms { _ = lex.rank(["biết"], after: ["em", "không"], typed: "biêt") }))
 
     Log.url = FileManager.default.temporaryDirectory.appendingPathComponent("vnkey-bench-\(getpid()).log")
     Log.enabled = true

@@ -32,6 +32,9 @@ enum Key {
     static let clipboardExcludedApps = "clipboardExcludedApps"
     /// Khoá ẩn (không có trong Cài đặt): trỏ thư mục đồng bộ sang chỗ khác khi thử nghiệm.
     static let clipboardSyncFolder = "clipboardSyncFolder"
+    /// Đồng bộ thiết lập và danh sách từ đã nhớ qua iCloud Drive (`SettingsSync`); mã của máy này (tên tệp trên iCloud,
+    /// không đồng bộ); khoá ẩn trỏ thư mục đồng bộ sang chỗ khác khi thử nghiệm.
+    static let settingsSync = "settingsSync", settingsSyncDevice = "settingsSyncDevice", settingsSyncFolder = "settingsSyncFolder"
 
     static let registered: [String: Any] = [
         enabled: true, method: "telex", standaloneW: true, bracketKeys: false, teen: true, autoRestore: true, fixBrowser: true, overwriteInBrowsers: false,
@@ -49,6 +52,8 @@ enum Key {
         proofread: true, proofreadEnglish: false, proofreadSentence: true, proofreadBrowsers: false,
         toggleHotkey: Hotkey.defaultToggle.string, restoreHotkey: Hotkey.defaultRestore.string,
         // Lịch sử clipboard ghi mọi thứ đã sao chép xuống đĩa: mặc định TẮT, người dùng tự bật.
+        // Đồng bộ thiết lập đưa danh sách từ đã nhớ lên iCloud: mặc định TẮT, người dùng tự bật.
+        settingsSync: false,
         clipboardEnabled: false, clipboardSync: false, clipboardHotkey: Hotkey.defaultClipboard.string,
         clipboardExcludedApps: ["com.apple.Passwords", "com.apple.keychainaccess"],
         // Terminal mặc định bắt đầu ở chế độ Anh; vẫn bật lại được bằng phím tắt.

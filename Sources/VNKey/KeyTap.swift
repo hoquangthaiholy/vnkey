@@ -55,6 +55,10 @@ final class KeyTap {
     private var keySeq = 0
     /// Thời gian hỏi Accessibility trong phím đang xử lý (ns).
     private var axNsThisKey: UInt64 = 0
+    /// Phần thời gian của phím này trong engine và trong lúc phát phím (dòng `SLOW`).
+    private var engineNsThisKey: UInt64 = 0
+    private var sendNsThisKey: UInt64 = 0
+    private var habitsScheduled = false
     private let source = CGEventSource(stateID: .privateState)
 
     init(engine: Engine) { self.engine = engine }
@@ -140,7 +144,9 @@ final class KeyTap {
         case .keyDown:
             if event.getIntegerValueField(.eventSourceUserData) == kMagic { return true }
             held.down(Int(event.getIntegerValueField(.keyboardEventKeycode)))
-            axNsThisKey = 0
+            axNsThisKey = 0; engineNsThisKey = 0; sendNsThisKey = 0
+            let lexNs0 = SystemLexicon.spentNs, lexN0 = SystemLexicon.asked
+            SystemLexicon.resetKinds()
             keySeq += 1
             let t0 = DispatchTime.now().uptimeNanoseconds
             let epochBefore = focusEpoch
@@ -160,13 +166,54 @@ final class KeyTap {
             let dt = DispatchTime.now().uptimeNanoseconds - t0
             perf.key(dt)
             if dt >= 2_000_000 {
-                Log.write(String(format: "SLOW dt=%.2fms ax=%.2fms app=%@", Double(dt) / 1e6, Double(axNsThisKey) / 1e6, frontApp))
+                // engine gồm cả từ điển; lex = số lần thật sự hỏi trình kiểm tra chính tả (không tính lần trúng bộ nhớ).
+                Log.write(String(
+                    format: "SLOW dt=%.2fms ax=%.2fms engine=%.2fms lex=%.2fms×%d hỏi=%@ send=%.2fms app=%@", Double(dt) / 1e6,
+                    Double(axNsThisKey) / 1e6, Double(engineNsThisKey) / 1e6, Double(SystemLexicon.spentNs &- lexNs0) / 1e6,
+                    SystemLexicon.asked - lexN0, SystemLexicon.kinds.isEmpty ? "-" : SystemLexicon.kinds, Double(sendNsThisKey) / 1e6,
+                    frontApp))
             }
             if perf.keys >= 200 { flushPerf() }
+            prewarmLexicon()
+            // Ghi thói quen gõ (hỏi từ điển) SAU khi callback trả phím về, không bắt phím này chờ.
+            if engine.hasPendingHabits, !habitsScheduled {
+                habitsScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    self?.habitsScheduled = false
+                    self?.engine.settleHabits()
+                }
+            }
             return pass
         default: break
         }
         return true
+    }
+
+    private let lexQueue = DispatchQueue(label: "local.vnkey.lexicon.warm", qos: .userInitiated)
+    private var lastWarmed = ""
+    /// Số thứ tự của lần hỏi trước mới nhất; luồng nền đọc để bỏ các lần đã cũ. Có khoá vì hai luồng cùng đụng.
+    private var warmSeq = 0
+    private let warmLock = NSLock()
+
+    /// Hỏi trước từ điển ở luồng nền cho từ đang gõ dở. Tới phím kết thúc từ, câu trả lời đã nằm trong bộ nhớ của
+    /// `SystemLexicon` nên callback không phải chờ trình kiểm tra chính tả (nguồn của mọi dòng `SLOW` đo 2026-12-04).
+    /// Nếu dấu cách tới trước khi luồng nền hỏi xong thì engine tự hỏi như cũ: chậm như trước, không sai.
+    /// Hỏi CẢ câu "có phải tiếng Việt" dù từ không phải tiếng Anh: `settleHabits` hỏi câu đó trên luồng chính ngay sau
+    /// callback. Lần hỏi trước đã cũ (người dùng gõ thêm chữ) thì bỏ: trình kiểm tra chính tả trả lời lần lượt, để dồn
+    /// hàng thì chính câu hỏi của phím kết thúc từ phải chờ.
+    private func prewarmLexicon() {
+        guard active, let q = engine.lexiconPreview, let lex = engine.lexicon else { return }
+        let key = (q.english ?? "") + "|" + q.vietnamese
+        guard key != lastWarmed else { return }
+        lastWarmed = key
+        warmLock.lock(); warmSeq += 1; let seq = warmSeq; warmLock.unlock()
+        lexQueue.async { [weak self] in
+            guard let self else { return }
+            self.warmLock.lock(); let latest = self.warmSeq; self.warmLock.unlock()
+            guard seq == latest else { return }
+            if let en = q.english { _ = lex.isEnglish(en) }
+            _ = lex.isVietnamese(q.vietnamese)
+        }
     }
 
     private func mods(_ flags: CGEventFlags) -> UInt { UInt(flags.rawValue) & Hotkey.modMask }
@@ -265,14 +312,14 @@ final class KeyTap {
                 Log.write("\(tag()) -> đi thẳng (chỉ gạt gợi ý, giữ nguyên engine) | \(before)")
                 return true
             }
-            var o = engine.backspace(held: repeated)
+            var o = timedEngine { engine.backspace(held: repeated) }
             if o.isPass, route == .planned { o = Output(backspaces: 1, text: "", passKey: false) }
             out = o
         case .newline:
-            out = engine.type("\n")
+            out = timedEngine { engine.type("\n") }
             focusMayMove = true
         case .tab:
-            out = engine.type("\t")
+            out = timedEngine { engine.type("\t") }
             focusMayMove = true
         case .navigation:
             Log.write("\(tag()) -> bỏ qua (phím điều hướng)")
@@ -284,16 +331,25 @@ final class KeyTap {
             return true
         case .character(let ch):
             lastBackspaceRoute = nil
-            out = engine.type(ch)
+            out = timedEngine { engine.type(ch) }
         }
         Log.write("\(tag()) | \(before) -> \(describe(out)) | \(state)")
         if !engine.note.isEmpty { Log.write("  PREDICT \(engine.note)") }
         // Enter và Tab thường chuyển tiêu điểm sang ô khác: quên ô đã nhớ SAU khi sửa xong từ hiện tại.
         defer { if focusMayMove { focusMayHaveChanged(.fieldExit) } }
         if out.isPass { return true }
+        let s0 = DispatchTime.now().uptimeNanoseconds
         send(out, original: event, proxy)
+        sendNsThisKey = DispatchTime.now().uptimeNanoseconds - s0
         if let text = engine.replaced { onReplaced?(text.utf16.count, out.passKey ? 1 : 0) }
         return false
+    }
+
+    private func timedEngine(_ body: () -> Output) -> Output {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        let o = body()
+        engineNsThisKey += DispatchTime.now().uptimeNanoseconds - t0
+        return o
     }
 
     // MARK: - Phát phím

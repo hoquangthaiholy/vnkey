@@ -85,6 +85,31 @@ public final class Engine {
     public var preferRaw: Set<String> = []
     public var preferVN: Set<String> = []
     public var onLearn: (() -> Void)?
+    /// Hoãn việc ghi thói quen gõ tới khi app gọi `settleHabits()`: câu hỏi "có phải tiếng Việt" mất 1–3 ms mỗi từ từ
+    /// điển chưa nhớ, nên không nên nằm trong callback của event tap (đo 2026-12-04). Mặc định ghi ngay.
+    public var deferHabits = false
+    private struct PendingHabit {
+        let id: Int
+        let word: String
+        let prev: String?
+    }
+    private var pendingHabits: [PendingHabit] = []
+    private var nextHabitID = 0
+    public var hasPendingHabits: Bool { !pendingHabits.isEmpty }
+
+    /// Ghi các từ đang chờ vào thói quen gõ (từ nào từ điển coi là tiếng Việt). Từ còn trong lịch sử thì nhớ lại lần ghi để
+    /// rút lại nếu người dùng quay lại sửa; từ đã rời lịch sử (xuống dòng) vẫn được ghi.
+    public func settleHabits() {
+        let items = pendingHabits
+        pendingHabits = []
+        for h in items {
+            let i = history.firstIndex { $0.habitID == h.id }
+            if let i { history[i].habitID = nil }
+            guard let model = context, lexicon?.isVietnamese(h.word) == true else { continue }
+            model.record(h.word, after: h.prev)
+            if let i { history[i].recorded = (h.word, h.prev) }
+        }
+    }
     /// Đồng hồ cho các biến ngày giờ trong gõ tắt (`SmartMacro`); test thay bằng thời điểm cố định.
     public var now: () -> Date = { Date() }
     /// Giá trị của các biến gõ tắt mà engine không tự biết ("hoten", "clipboard"): app cung cấp.
@@ -105,12 +130,17 @@ public final class Engine {
         var recorded: (word: String, prev: String?)? = nil
         /// Chuỗi phím này là một lỗi gõ đã biết mà lần này người dùng để nguyên (đã đếm); quay lại sửa thì rút lại.
         var keptTypo: String? = nil
+        /// Mã của mục đang chờ ghi thói quen (`deferHabits`); nil khi đã ghi xong hoặc không có gì để ghi.
+        var habitID: Int? = nil
     }
 
     /// Dạng người dùng muốn nếu họ gõ lại từ này: true = giữ phím gốc.
     private struct Retype {
         var typed: String
         var wantRaw: Bool
+        /// Chữ tiếng Việt VNKey đã bỏ khi trả từ về phím gốc ("did" -> bỏ "đi"). Gõ lại bằng phím khác mà ra đúng chữ này
+        /// ("ddi") cũng là đòi tiếng Việt cho chuỗi phím cũ.
+        var vietnamese: String? = nil
         /// Người dùng đã xoá ít nhất một chữ của từ (không chỉ dấu ngắt từ đứng sau nó).
         var cut = false
     }
@@ -125,7 +155,8 @@ public final class Engine {
     private var capBlocked = false
     /// Số từ tiếng Anh liên tiếp vừa gõ.
     private var englishStreak = 0
-    /// Từ gần nhất có hai dạng (phím gốc / tiếng Việt) và từ lúc đó chưa gõ chữ nào khác.
+    /// Từ gần nhất có hai dạng (phím gốc / tiếng Việt) và từ lúc đó chưa gõ xong từ nào khác. Gõ dở chữ kế tiếp rồi xoá
+    /// hết chữ đó để quay lại thì từ kia vẫn là từ vừa gõ (lỗi gặp thật 2026-12-04: "did cô", xoá về "did", gõ "ddi").
     private var freshBreak = false
     /// Người dùng đang xoá lùi chính từ đó.
     private var watch: Retype?
@@ -162,6 +193,18 @@ public final class Engine {
 
     /// Engine đang theo dõi chữ trước con trỏ (từ đang gõ hoặc từ vừa gõ xong).
     public var isTracking: Bool { !comp.isEmpty || !history.isEmpty }
+
+    /// Câu hỏi từ điển mà phím kết thúc từ sẽ đặt ra nếu từ đang gõ dừng ở đây: chuỗi phím gốc (hỏi "có phải tiếng
+    /// Anh"; nil khi có chữ số, engine không hỏi) và chữ đang hiện (hỏi "có phải tiếng Việt"), đều viết thường. App hỏi
+    /// trước CẢ HAI ở luồng nền trong lúc người dùng còn gõ, để tới dấu cách thì từ điển đã nhớ câu trả lời (mỗi câu hỏi
+    /// mất 1–20 ms trong callback của event tap, đo 2026-12-04). Từ hiện đúng bằng phím gốc ("toi", "pass") cũng báo:
+    /// `trackLanguage` và việc ghi thói quen gõ (`settleHabits`, chạy trên luồng chính) vẫn hỏi về nó (2026-12-07).
+    public var lexiconPreview: (english: String?, vietnamese: String)? {
+        guard lexicon != nil else { return nil }
+        let raw = comp.rawString, shown = comp.shown
+        guard raw.count >= 2 else { return nil }
+        return (raw.allSatisfy(\.isLetter) ? raw.lowercased() : nil, shown.lowercased())
+    }
 
     /// Từ đang gõ như engine tin là đang hiện trên màn hình.
     public var currentWord: String { screen }
@@ -204,7 +247,6 @@ public final class Engine {
         prefixTyped = false
         if ch.isASCII, ch.isLetter, var fresh = recomposed(), fresh.feed(fed) { comp = fresh }
         else if !(ch.isASCII && (ch.isLetter || ch.isNumber || bracket) && comp.feed(fed)) { return breakWord(ch) }
-        freshBreak = false
         // Đã gõ chữ khác: từ trước đó không còn là "vừa gõ". Ngoại lệ: từ đang hiện PHÍM GỐC (đã bị trả lại), người
         // dùng xoá bớt rồi gõ lại đúng các phím cũ ("as" xoá "s" gõ lại "s"): họ đang đòi dạng tiếng Việt.
         if let w = watch, !(w.cut && !w.wantRaw && w.typed.hasPrefix(comp.rawString)) { watch = nil }
@@ -259,6 +301,10 @@ public final class Engine {
             learn(raw: typed, wantRaw: p.wantRaw)
             // Từ mở lại đang ở dạng nguyên văn (màn hình là phím gốc): gõ lại từ đầu để lần này đã ra tiếng Việt.
             if partial, let fresh = Composer.replay(Array(typed), config) { comp = fresh }
+        } else if let p = pending, !p.wantRaw, let vn = p.vietnamese, comp.shown.lowercased() == vn.lowercased() {
+            // Từ bị trả về phím gốc, người dùng gõ lại bằng phím khác cho ra đúng chữ tiếng Việt đã bỏ ("did" -> "ddi"):
+            // lần sau chuỗi phím cũ giữ tiếng Việt.
+            learn(raw: p.typed, wantRaw: false)
         }
         let glued = config.codeAware && config.autoRestore && (ch == "_" || ch == "@")
         // Lỗi gõ quen tay: VNKey không tự sửa, chỉ ghi lại để bộ soát lỗi (`Proofreader`) đề nghị. Người dùng vừa tự
@@ -283,7 +329,12 @@ public final class Engine {
         // không dấu ("nay" trong "hôm nay", "to do"): số lần gõ dạng không dấu là bằng chứng duy nhất cho biết
         // người dùng có thật sự viết cặp từ ấy như vậy, để bộ soát lỗi không đề nghị "sửa" nhầm.
         var recorded: (word: String, prev: String?)?
-        if let model = context, resumable, final == composed, lexicon?.isVietnamese(final.lowercased()) == true {
+        var habitID: Int?
+        if deferHabits, context != nil, lexicon != nil, resumable, final == composed {
+            nextHabitID += 1
+            habitID = nextHabitID
+            pendingHabits.append(PendingHabit(id: nextHabitID, word: final.lowercased(), prev: previousWord()))
+        } else if let model = context, resumable, final == composed, lexicon?.isVietnamese(final.lowercased()) == true {
             recorded = (final.lowercased(), previousWord())
             model.record(recorded!.word, after: recorded!.prev)
         }
@@ -303,7 +354,7 @@ public final class Engine {
         history.append(
             Entry(
                 comp: comp, raw: comp.rawString, composed: composed, final: final, sep: String(ch), resumable: resumable,
-                typed: typed, recorded: recorded, keptTypo: keptTypo))
+                typed: typed, recorded: recorded, keptTypo: keptTypo, habitID: habitID))
         if history.count > historyLimit { history.removeFirst() }
         if hard { history = [] }
         reopened = false
@@ -422,12 +473,14 @@ public final class Engine {
         reopened = true
         // Người dùng quay lại sửa từ này: lần gõ vừa rồi không tính là thói quen. Gõ xong nó sẽ được ghi lại.
         if let r = e.recorded { context?.unrecord(r.word, after: r.prev) }
+        if let id = e.habitID { pendingHabits.removeAll { $0.id == id } }  // chưa kịp ghi: bỏ luôn
         if let k = e.keptTypo { context?.unkeepTypo(k) }
         abandoned = e.typed
         if freshBreak, config.learnFromRetype {
             // Đã sửa đảo phím, hoặc đang hiện tiếng Việt -> gõ lại nghĩa là muốn phím gốc; đang hiện phím gốc
             // (đã tự trả lại) -> muốn tiếng Việt.
-            watch = Retype(typed: e.typed, wantRaw: e.typed != e.raw || e.final != e.raw)
+            let wantRaw = e.typed != e.raw || e.final != e.raw
+            watch = Retype(typed: e.typed, wantRaw: wantRaw, vietnamese: wantRaw ? nil : e.composed)
         }
         freshBreak = false
         comp = e.comp

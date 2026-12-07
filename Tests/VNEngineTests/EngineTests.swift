@@ -391,6 +391,28 @@ func run(_ keys: String, _ cfg: Config = Config(), lexicon: Lexicon? = nil, engi
         #expect(e2.preferVN.isEmpty)
     }
 
+    /// Lỗi gặp thật (2026-12-04): "did" bị trả về tiếng Anh, người dùng xoá rồi gõ "ddi" cho ra "đi" (khác phím nhưng
+    /// đúng chữ tiếng Việt mà VNKey đã bỏ), có lúc sau khi đã gõ dở chữ kế tiếp rồi xoá ngược về. Không lần nào được nhớ.
+    @Test func restoredWordFixedWithOtherKeysBecomesVietnamese() {
+        let lex = FakeLexicon.shared
+        let e = Engine(config: Config())
+        #expect(run("did <<<<ddi ", lexicon: lex, engine: e) == "đi ")
+        #expect(e.preferVN.contains("did"))
+        #expect(run("did ", lexicon: lex, engine: e) == "đi ")
+        // Đã gõ dở chữ kế tiếp ("cô"), xoá hết chữ đó rồi xoá ngược về từ bị trả lại.
+        let e2 = Engine(config: Config())
+        #expect(run("did coo<<<<<<ddi ", lexicon: lex, engine: e2) == "đi ")
+        #expect(e2.preferVN.contains("did"))
+        // Gõ lại ra chữ khác chữ tiếng Việt đã bỏ: không học.
+        let e3 = Engine(config: Config())
+        _ = run("did <<<<dda ", lexicon: lex, engine: e3)
+        #expect(e3.preferVN.isEmpty)
+        // Chữ kế tiếp đã gõ xong rồi mới xoá ngược về: không học.
+        let e4 = Engine(config: Config())
+        _ = run("did coo <<<<<<<ddi ", lexicon: lex, engine: e4)
+        #expect(e4.preferVN.isEmpty)
+    }
+
     @Test func worksAcrossPunctuation() {
         #expect(run("this, <<<<<this, ", lexicon: FakeLexicon.shared) == "this, ")
     }
@@ -589,5 +611,70 @@ func run(_ keys: String, _ cfg: Config = Config(), lexicon: Lexicon? = nil, engi
         for ch in "ddaayy" { _ = e.type(ch) }
         #expect(e.backspace(held: true).isPass)
         #expect(e.currentWord == "ddaay")
+    }
+}
+
+@Suite struct LexiconPreview {
+    private func preview(_ keys: String, _ cfg: Config = Config(), lexicon: Lexicon? = FakeLexicon.shared) -> String? {
+        let e = Engine(config: cfg)
+        e.lexicon = lexicon
+        for ch in keys { _ = e.type(ch) }
+        return e.lexiconPreview.map { "\($0.english ?? "-")|\($0.vietnamese)" }
+    }
+
+    /// App hỏi trước từ điển đúng những câu mà phím kết thúc từ sẽ hỏi: phím gốc và chữ đang hiện, viết thường.
+    @Test(arguments: [("tooi", "tooi|tôi"), ("Thiss", "thiss|this"), ("nows", "nows|nớ")])
+    func asksWhatTheWordEndWillAsk(keys: String, want: String) { #expect(preview(keys) == want) }
+
+    /// Không có gì để hỏi: mới một chữ, vừa qua ranh giới từ, không có từ điển.
+    @Test func nothingToAsk() {
+        #expect(preview("t") == nil)
+        #expect(preview("tooi ") == nil)
+        #expect(preview("tooi", lexicon: nil) == nil)
+    }
+
+    /// Chữ chưa đổi, tắt tự khôi phục, VNI có chữ số: `decide` không hỏi nhưng việc ghi thói quen gõ vẫn hỏi "có phải
+    /// tiếng Việt" (trước 2026-12-07 ba trường hợp này trả nil và câu hỏi rơi vào luồng chính).
+    @Test func habitsStillAsk() {
+        #expect(preview("toi") == "toi|toi")
+        var c = Config()
+        c.autoRestore = false
+        #expect(preview("tooi", c) == "tooi|tôi")
+        var vni = Config()
+        vni.method = .vni
+        #expect(preview("cu3a", vni) == "-|của")
+    }
+
+    /// Ghi lại mọi câu engine hỏi từ điển.
+    final class Recorder: Lexicon {
+        var asked: Set<String> = []
+        func isEnglish(_ w: String) -> Bool { asked.insert("en:" + w); return FakeLexicon.shared.isEnglish(w) }
+        func isVietnamese(_ w: String) -> Bool { asked.insert("vi:" + w); return FakeLexicon.shared.isVietnamese(w) }
+    }
+
+    /// Mọi câu mà phím kết thúc từ và `settleHabits` hỏi đều phải nằm trong câu đã báo trước, nếu không callback của
+    /// event tap (hoặc luồng chính ngay sau nó) phải chờ trình kiểm tra chính tả. Đo 2026-12-07: 31 trên 9.704 phím còn
+    /// hỏi trong callback; hai đường sót là từ hiện đúng bằng phím gốc ("toi", "pass") và câu "có phải tiếng Việt" của
+    /// thói quen gõ khi từ không phải tiếng Anh ("tooi").
+    @Test(arguments: ["tooi", "toi", "an", "pass", "pas", "did", "this", "nows", "cuar", "dduwowcj", "Toi", "vni:cu3a", "vni:toi"])
+    func wordEndAsksNothingNew(keys: String) {
+        let lex = Recorder()
+        var cfg = Config()
+        var keys = keys
+        if keys.hasPrefix("vni:") { cfg.method = .vni; keys.removeFirst(4) }
+        let e = Engine(config: cfg)
+        e.lexicon = lex
+        e.context = UsageModel()
+        e.deferHabits = true
+        for ch in keys { _ = e.type(ch) }
+        var told: Set<String> = []
+        if let q = e.lexiconPreview {
+            if let en = q.english { told.insert("en:" + en) }
+            told.insert("vi:" + q.vietnamese)
+        }
+        lex.asked = []
+        _ = e.type(" ")
+        e.settleHabits()
+        #expect(lex.asked.subtracting(told).isEmpty, "chưa hỏi trước: \(lex.asked.subtracting(told).sorted())")
     }
 }

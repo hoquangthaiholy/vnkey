@@ -55,6 +55,7 @@ Giao tiếp với người dùng, chú thích trong mã và commit message bằn
   Clipboard: `ClipboardWatcher` (hỏi `changeCount` mỗi 0,5 giây), `ClipboardStore` (lưu lịch sử, ghi lên pasteboard
   để dán), `ClipboardPanel` (bảng nổi cạnh con trỏ + `ClipboardController` nối các phần), `ClipboardSync` (đọc/ghi
   thư mục iCloud Drive).
+  `SettingsSync`: đồng bộ thiết lập và danh sách từ đã nhớ qua `iCloud Drive/VNKey/settings/` (luật ở `PrefSync`, VNKeyCore).
 - `Sources/VNKeyCore/` — logic thuần của app, test được: `SendPlanner` (kế hoạch gửi phím theo ứng dụng,
   xử lý phím xoá lùi của người dùng), `classifyKey`, `Hotkey`, `ModifierTracker`, `AppMode`, `ListFormat`.
   `KeyTap` chỉ còn việc đọc sự kiện, hỏi Accessibility và phát phím theo kế hoạch.
@@ -243,8 +244,29 @@ Hợp đồng giữa engine và app là `Output { backspaces, text, passKey }`. 
 - ĐÃ BỎ (2026-11-26, người dùng chốt): gợi ý kết quả phép tính khi gõ dấu "=" (kiểu Math Notes, ở mọi ứng dụng). Đã làm
   xong rồi gỡ ngay: lạc khỏi trọng tâm bộ gõ, thêm việc vào đường xử lý phím (nhớ chữ vừa gõ, giữ phím ⇥), Spotlight đã
   tính được. Đừng đề xuất lại.
+- Đồng bộ thiết lập (`SettingsSync`, công tắc `settingsSync` ở thẻ Chung, mặc định TẮT; làm 2026-12-04). Phạm vi người
+  dùng chốt: thiết lập, gõ tắt, từ điển của bạn (`proofreadIgnored`), từ giữ một dạng (`preferRaw` / `preferVN`); thói
+  quen gõ (`usage.json`), clipboard và trạng thái riêng của máy (nhật ký, bật/tắt tiếng Việt, `appStates`) KHÔNG đồng
+  bộ. Mỗi máy chỉ ghi tệp `<settingsSyncDevice>.json` của mình, đọc tệp mọi máy rồi hoà trộn từng mục theo mốc thời
+  gian (mục đã xoá giữ lại để lần xoá lan đi; máy tham gia sau lấy mốc 0 nên thiết lập trên iCloud thắng). Thêm khoá
+  cần đồng bộ vào `SettingsSync.schema`. Thử bằng khoá ẩn `settingsSyncFolder` (thư mục tạm) và một tệp "máy khác" tự
+  viết: đã thử 2026-12-04 cả hai chiều (đổi ở tệp có sẵn thì tới chậm nhất một phút, vì ghi đè tại chỗ không báo thư
+  mục). App KHÔNG thấy `defaults write` từ ngoài: bật / tắt bằng tay thì phải mở lại app. Thử xong phải xoá
+  `~/Library/Application Support/VNKey/settings-sync.json` và `settingsSyncDevice`, nếu không lần bật thật đầu tiên sẽ
+  không lấy mốc 0. Tệp trạng thái và thư mục đồng bộ chứa danh sách từ người dùng đã học: riêng tư như `usage.json`.
+  Đồng bộ qua iCloud thật (hai máy) CHƯA kiểm chứng.
 - Thói quen gõ (bảng đếm từ và cặp từ, không có câu) lưu ở `~/Library/Application Support/VNKey/usage.json`.
   Coi nó riêng tư như nhật ký: không đọc ra, không dán vào câu trả lời.
+- Bộ nhớ của từ điển (`SystemLexicon`: từ nào có trong từ điển Anh / Việt của macOS) lưu ở
+  `~/Library/Application Support/VNKey/lexicon-cache.json` (`LexiconCacheStore`, mỗi 5 phút và lúc thoát; đổi bản macOS
+  thì bỏ). Nó là danh sách từ người dùng từng gõ: riêng tư như `usage.json`, không đọc ra, không dán. Thói quen gõ được
+  ghi NGOÀI callback của event tap (`Engine.deferHabits`, `settleHabits` gọi bằng `DispatchQueue.main.async` trong
+  `KeyTap`). Cả hai làm 2026-12-04 vì phím kết thúc từ chậm 2–7 ms do hỏi NSSpellChecker; chưa đo lại trên app thật.
+- Luồng chính là nơi event tap chạy: việc nặng ở đó làm phím chờ dù nằm ngoài callback. Từ 2026-12-04 bộ soát lỗi
+  (`reader.check`) chạy ở hàng đợi `vnkey.proofing` và `reader` CHỈ được đụng tới trên hàng đợi đó; `SystemLexicon` và
+  `UsageModel` có khoá để engine (luồng chính) và bộ soát (luồng nền) dùng chung. `KeyTap.prewarmLexicon` hỏi trước từ
+  điển ở luồng nền cho từ đang gõ. Ghi tệp clipboard và mã hoá JSON các kho cũng ở luồng nền. Số đo và phần chưa kiểm
+  chứng trên app thật: skill `perf`.
 
 ## Commit
 

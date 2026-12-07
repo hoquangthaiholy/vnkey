@@ -38,8 +38,10 @@ extension ContextModel {
 }
 
 /// Bảng đếm từ và cặp từ liền nhau mà người dùng đã gõ (chữ thường). Chỉ có số đếm: không lưu câu, không
-/// lưu thứ tự thời gian. Có giới hạn kích thước; đầy thì bỏ các mục ít dùng nhất. Chỉ dùng trên một luồng.
+/// lưu thứ tự thời gian. Có giới hạn kích thước; đầy thì bỏ các mục ít dùng nhất. Mọi hàm công khai giữ một khoá:
+/// engine ghi ở luồng chính trong khi bộ soát lỗi đọc ở luồng nền.
 public final class UsageModel: ContextModel {
+    private let lock = NSRecursiveLock()
     private var words: [String: Int] = [:]
     private var pairs: [String: Int] = [:]
     /// (từ trước, từ sau) ở dạng không dấu -> các khoá trong `pairs` có dạng không dấu đó. Để tra cụm từ sau
@@ -63,12 +65,13 @@ public final class UsageModel: ContextModel {
 
     private static func key(_ prev: String, _ word: String) -> String { prev + "\u{1}" + word }
 
-    public func pairCount(_ word: String, after prev: String) -> Int { pairs[UsageModel.key(prev, word)] ?? 0 }
-    public func count(_ word: String) -> Int { words[word] ?? 0 }
-    public var wordCount: Int { words.count }
-    public var pairTotal: Int { pairs.count }
+    public func pairCount(_ word: String, after prev: String) -> Int { lock.lock(); defer { lock.unlock() }; return pairs[UsageModel.key(prev, word)] ?? 0 }
+    public func count(_ word: String) -> Int { lock.lock(); defer { lock.unlock() }; return words[word] ?? 0 }
+    public var wordCount: Int { lock.lock(); defer { lock.unlock() }; return words.count }
+    public var pairTotal: Int { lock.lock(); defer { lock.unlock() }; return pairs.count }
 
     public func record(_ word: String, after prev: String?) {
+        lock.lock(); defer { lock.unlock() }
         guard recording, !word.isEmpty else { return }
         words[word, default: 0] += 1
         if let prev, !prev.isEmpty {
@@ -85,6 +88,7 @@ public final class UsageModel: ContextModel {
     }
 
     public func unrecord(_ word: String, after prev: String?) {
+        lock.lock(); defer { lock.unlock() }
         func drop(_ d: inout [String: Int], _ key: String) {
             guard let n = d[key] else { return }
             d[key] = n > 1 ? n - 1 : nil
@@ -114,6 +118,7 @@ public final class UsageModel: ContextModel {
     }
 
     public func phrase(plainPrev: String, plainWord: String) -> (prev: String, word: String, count: Int)? {
+        lock.lock(); defer { lock.unlock() }
         let plainKey = UsageModel.key(plainPrev, plainWord)
         guard let keys = plainIndex[plainKey] else { return nil }
         let marked = keys.filter { $0 != plainKey }.map { ($0, pairs[$0] ?? 0) }.sorted { $0.1 > $1.1 }
@@ -126,6 +131,7 @@ public final class UsageModel: ContextModel {
     // MARK: - Lỗi gõ quen tay
 
     public func recordTypo(_ wrong: String, fixed: String) {
+        lock.lock(); defer { lock.unlock() }
         guard recording, !wrong.isEmpty, !fixed.isEmpty, wrong != fixed else { return }
         typos[wrong, default: [:]][fixed, default: 0] += 1
         dirty = true
@@ -140,6 +146,7 @@ public final class UsageModel: ContextModel {
 
     /// Đã sửa ít nhất hai lần, ít nhất gấp đôi cách sửa đứng nhì, và nhiều hơn số lần gõ rồi để nguyên.
     public func typoFix(for wrong: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
         guard let fixes = typos[wrong] else { return nil }
         let ranked = fixes.sorted { ($0.value, $1.key) > ($1.value, $0.key) }
         guard let best = ranked.first, best.value >= UsageModel.typoThreshold,
@@ -149,6 +156,7 @@ public final class UsageModel: ContextModel {
     }
 
     public func keepTypo(_ wrong: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
         guard recording, typos[wrong] != nil else { return false }
         kept[wrong, default: 0] += 1
         dirty = true
@@ -156,12 +164,14 @@ public final class UsageModel: ContextModel {
     }
 
     public func unkeepTypo(_ wrong: String) {
+        lock.lock(); defer { lock.unlock() }
         guard let n = kept[wrong] else { return }
         kept[wrong] = n > 1 ? n - 1 : nil
         dirty = true
     }
 
     public func forgetTypo(_ wrong: String, fixed: String) {
+        lock.lock(); defer { lock.unlock() }
         guard typos[wrong]?.removeValue(forKey: fixed) != nil else { return }
         // Giữ chuỗi sai trong bảng (dù không còn cách sửa nào) để số lần "để nguyên" còn chỗ ghi.
         kept[wrong, default: 0] += UsageModel.typoThreshold
@@ -177,7 +187,8 @@ public final class UsageModel: ContextModel {
 
     /// Các lỗi gõ đã đủ điều kiện để đề nghị sửa, theo đúng luật của `typoFix`. Xếp theo số lần giảm dần.
     public func learnedTypos() -> [LearnedTypo] {
-        typos.keys.compactMap { wrong in
+        lock.lock(); defer { lock.unlock() }
+        return typos.keys.compactMap { wrong in
             typoFix(for: wrong).map { LearnedTypo(wrong: wrong, right: $0, count: typos[wrong]?[$0] ?? 0) }
         }
         .sorted { $0.count != $1.count ? $0.count > $1.count : $0.wrong < $1.wrong }
@@ -204,6 +215,7 @@ public final class UsageModel: ContextModel {
     /// nhất `minCount` lần, ít nhất gấp đôi dạng có dấu đứng thứ hai, và nhiều hơn dạng không dấu. Xếp theo số
     /// lần giảm dần.
     public func learnedPairs(minCount: Int = 3) -> [LearnedPair] {
+        lock.lock(); defer { lock.unlock() }
         // Gom theo (từ trước, dạng không dấu của từ sau).
         var groups: [String: [(word: String, count: Int)]] = [:]
         var prevOf: [String: String] = [:]
@@ -230,6 +242,7 @@ public final class UsageModel: ContextModel {
 
     /// Quên hẳn một cặp (người dùng xoá nó trong Cài đặt).
     public func forget(prev: String, word: String) {
+        lock.lock(); defer { lock.unlock() }
         guard let n = pairs.removeValue(forKey: UsageModel.key(prev, word)) else { return }
         unindex(UsageModel.key(prev, word), prev, word)
         if let total = words[word] { words[word] = total > n ? total - n : nil }
@@ -243,10 +256,11 @@ public final class UsageModel: ContextModel {
     }
 
     public func clear() {
+        lock.lock(); defer { lock.unlock() }
         words = [:]; pairs = [:]; plainIndex = [:]; typos = [:]; kept = [:]; dirty = true
     }
 
-    public func markSaved() { dirty = false }
+    public func markSaved() { lock.lock(); defer { lock.unlock() }; dirty = false }
 
     // MARK: - Lưu / đọc
 
@@ -259,8 +273,13 @@ public final class UsageModel: ContextModel {
         var kept: [String: Int]?
     }
 
+    /// Chụp bảng trong lúc giữ khoá (không sao chép thật), mã hoá JSON ngoài khoá: gọi được từ luồng nền mà không bắt
+    /// luồng chính chờ.
     public func data() -> Data {
-        (try? JSONEncoder().encode(Stored(words: words, pairs: pairs, typos: typos.isEmpty ? nil : typos, kept: kept.isEmpty ? nil : kept))) ?? Data()
+        lock.lock()
+        let stored = Stored(words: words, pairs: pairs, typos: typos.isEmpty ? nil : typos, kept: kept.isEmpty ? nil : kept)
+        lock.unlock()
+        return (try? JSONEncoder().encode(stored)) ?? Data()
     }
 
     public convenience init?(data: Data, wordLimit: Int = 3000, pairLimit: Int = 8000) {

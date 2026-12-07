@@ -163,6 +163,46 @@ final class EnglishDungs: Lexicon {
         #expect(model.count("được") == 1)
     }
 
+    /// App hoãn việc ghi thói quen ra sau callback của event tap (`deferHabits`): hỏi từ điển "có phải tiếng Việt" mất
+    /// 1–3 ms mỗi từ chưa nhớ, và chiếm khoảng nửa thời gian của phím kết thúc từ (đo 2026-12-04). Kết quả phải như ghi ngay.
+    @Test func deferredHabitsMatchImmediateOnes() {
+        let model = UsageModel()
+        let e = engine(model)
+        e.deferHabits = true
+        _ = type("to do ", e)
+        #expect(model.pairCount("do", after: "to") == 0)
+        #expect(e.hasPendingHabits)
+        e.settleHabits()
+        #expect(!e.hasPendingHabits)
+        #expect(model.pairCount("do", after: "to") == 1)
+        #expect(model.count("to") == 1)
+        // Quay lại sửa từ TRƯỚC khi kịp ghi: không ghi lần cũ, gõ xong lần mới thì ghi một lần.
+        let m2 = UsageModel()
+        let e2 = engine(m2)
+        e2.deferHabits = true
+        _ = type("to do <", e2)
+        e2.settleHabits()
+        #expect(m2.pairCount("do", after: "to") == 0)
+        _ = type(" ", e2)
+        e2.settleHabits()
+        #expect(m2.pairCount("do", after: "to") == 1)
+        #expect(m2.count("do") == 1)
+        // Quay lại sửa SAU khi đã ghi: rút lại như cũ.
+        _ = type("<", e2)
+        #expect(m2.count("do") == 0)
+        // Xuống dòng xoá lịch sử trước khi kịp ghi: vẫn ghi.
+        let m3 = UsageModel()
+        let e3 = engine(m3)
+        e3.deferHabits = true
+        _ = type("to do\n", e3)
+        e3.settleHabits()
+        #expect(m3.pairCount("do", after: "to") == 1)
+        // Chữ không phải tiếng Việt thì không ghi.
+        _ = type("user data ", e3)
+        e3.settleHabits()
+        #expect(m3.count("user") == 0)
+    }
+
     /// Phím Đổi từ chỉ còn hai dạng: phím gốc và tiếng Việt.
     @Test func flipKeyHasTwoForms() {
         let model = UsageModel()

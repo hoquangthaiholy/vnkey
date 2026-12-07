@@ -22,6 +22,8 @@ swift run -c release vnkey-tool bench --no-lexicon
 
 - Có từ điển: ~2,1 µs/phím trung bình, chậm nhất ~60–120 µs (mẫu đo từ 2026-11-23 có cả xoá lùi và từ dài).
 - Không từ điển: ~1,7 µs/phím.
+- Đo lại 2026-12-04 (bản 2.1.3): ~1,4 µs/phím cả có lẫn không từ điển, chậm nhất 15–85 µs. Một lần đo trong lúc máy
+  đang build ra chậm nhất 4,6 ms: nhiễu, đo lại là hết.
 
 `bench` thoát với mã lỗi nếu trung bình vượt 50 µs/phím. Chạy lại sau mọi thay đổi trong
 `Sources/VNEngine/` và ghi số mới vào đây nếu nó đổi đáng kể.
@@ -46,7 +48,9 @@ grep -E "PERF|SLOW|TAP" ~/Library/Logs/VNKey.log | tail -40
 ```
 
 - `PERF phím=… tb=…µs max=…ms ≥1ms=… ≥10ms=… | ax=… tb=…µs max=…ms`: tổng kết mỗi 200 phím hoặc 30 giây.
-- `SLOW dt=…ms ax=…ms app=…`: từng phím mất từ 2 ms trở lên, kèm phần thời gian do Accessibility.
+- `SLOW dt=…ms ax=…ms engine=…ms lex=…ms×n send=…ms app=…`: từng phím mất từ 2 ms trở lên. `engine` gồm cả `lex`
+  (thời gian và số lần thật sự hỏi NSSpellChecker, không tính lần trúng bộ nhớ của `SystemLexicon`); `send` là lúc
+  phát phím; phần còn lại của `dt` là log, tra cứu ô nhập, hàng đợi `paced`.
 - `TAP … timeout`: macOS đã tắt tap vì callback quá chậm — đây là sự cố, không phải số liệu.
 
 Nhìn `max` và số phím `≥10ms` chứ không phải trung bình. Claude không tự tạo phím được, nên số liệu
@@ -107,3 +111,61 @@ biết phải tách `dt` thành engine / gửi phím / log trước khi sửa g�
 2. Đổi **một** thứ.
 3. Đo lại, `./Scripts/test.sh` phải qua.
 4. Báo số trước/sau; nếu không cải thiện đo được thì hoàn tác.
+
+### Phím kết thúc từ (2026-12-04)
+
+Trên ~19.000 phím trong nhật ký, khoảng 90% số phím `SLOW` (2–15 ms, `ax=0`) là dấu cách / Enter, ở mọi ứng dụng: tỉ
+lệ 1,4–3,4% số phím. Ngay sau khi mở lại app, tỉ lệ ở Claude desktop lên 7,2% (so với 1,5% trước đó). Nghi bộ nhớ
+từ điển còn trống nên phải hỏi NSSpellChecker (có thể cả `rank`, mỗi lần 5–15 ms), CHƯA chứng minh: các trường
+`engine` / `lex` / `send` thêm vào dòng `SLOW` để trả lời câu này. Đọc chúng sau khi người dùng gõ vài phút.
+
+Kết quả (2026-12-04, Claude desktop, 247 phím ngay sau khi mở lại app, 5 dòng `SLOW` 2,1–6,9 ms): ở CẢ 5 dòng, `lex`
+chiếm 93–98% `dt`, mỗi lần đúng 2 câu hỏi NSSpellChecker (khoảng 1–3,3 ms mỗi câu trong app, so với 0,12 ms trong
+`bench-parts`). `ax=0`, `send=0`. Tức phím kết thúc từ chậm = từ điển chưa nhớ từ đó. Mẫu nhỏ, nhưng không có ngoại lệ.
+
+Đã làm sau đó (2026-12-04): (1) câu hỏi "có phải tiếng Việt" chỉ để ghi thói quen gõ ra khỏi callback
+(`Engine.deferHabits` + `settleHabits`); kỳ vọng phím chậm còn `lex=…×1`. (2) Bộ nhớ từ điển lưu xuống đĩa
+(`LexiconCacheStore`), kỳ vọng mở lại app không còn đợt phím chậm lúc đầu. `bench` sau thay đổi: 1,40–1,45 µs/phím,
+chậm nhất ~43 µs. CHƯA đo lại trên app thật: đọc dòng `SLOW` sau khi người dùng gõ vài phút, và sau một lần mở lại app.
+
+
+### Rà toàn bộ app (2026-12-04, chiều)
+
+Số nền trước khi sửa (nhật ký cùng ngày, 1.939 phím): callback trung bình 100–250 µs, 46 dòng `SLOW` (2,4%), TẤT CẢ là
+`lex` ở phím kết thúc từ (2–20 ms), 2 phím ≥10 ms, không lần nào tap bị tắt. App nghỉ: 0,1–0,3% CPU.
+
+Điểm nghẽn tìm ra: luồng chính (nơi event tap chạy) còn làm việc nặng NGOÀI callback, phím tới đúng lúc đó phải chờ.
+- `Proofing.took` gọi `reader.check` trên luồng chính: 218 lần soát, trung bình 1,6 ms, ba lần 15 / 23 / 100 ms. Nguồn
+  là `englishGuesses` của NSSpellChecker: `bench-parts` đo 7–9 ms mỗi từ lạ, chậm nhất 42 ms; `rank` 3–7 ms.
+- `ClipboardStore.add` ghi tệp đi kèm (tới hàng chục MB) và `saveIfNeeded` của ba kho mã hoá JSON trên luồng chính.
+
+Đã làm:
+1. Việc soát chạy ở hàng đợi `vnkey.proofing` (`Proofing.checked` nhận kết quả); `reader` chỉ được đụng tới trên hàng
+   đợi đó. Dòng log giờ là `PROOF soát … (nền)`.
+2. `SystemLexicon` và `UsageModel` có khoá (engine ở luồng chính, bộ soát ở luồng nền). Câu hỏi NSSpellChecker nằm ngoài
+   khoá. Thử riêng: 3 luồng nền + luồng chính hỏi đồng thời 1.600 câu, kết quả y như hỏi tuần tự; nhưng trình kiểm tra
+   chính tả trả lời lần lượt, nên một câu trên luồng chính có thể phải chờ câu của luồng nền (tới ~30 ms khi bị dồn).
+3. Hỏi trước từ điển ở luồng nền cho từ đang gõ (`Engine.lexiconPreview`, `KeyTap.prewarmLexicon`); bộ nhớ từ điển
+   nâng lên 12.000 mục vì có thêm các đoạn đầu của từ.
+4. Ghi tệp clipboard và mã hoá JSON (thói quen gõ, bộ nhớ từ điển, lịch sử clipboard) chuyển sang luồng nền.
+
+`bench` sau thay đổi: 1,36 µs/phím, chậm nhất 67 µs. CHƯA đo trên app thật: sau khi người dùng gõ vài phút, đếm dòng
+`SLOW` có `lex=…×1` (kỳ vọng gần hết) và xem `PERF … ≥10ms`. Nếu `SLOW` vẫn còn nhiều với `lex>0`, tức dấu cách tới
+trước khi luồng nền hỏi xong, hoặc bị dồn sau một câu của bộ soát.
+Còn lại, chưa đụng: `ClipboardWatcher.poll` đọc pasteboard trên luồng chính (ảnh lớn do ứng dụng nguồn cấp chậm sẽ
+chặn); `rank` vẫn hỏi trong callback (hiếm).
+
+### Hỏi trước từ điển còn sót (2026-12-07)
+
+Nhật ký 4–7/12 (9.704 phím thật, sau các thay đổi 2026-12-04): 56 dòng `SLOW` (0,58%, trước 2,4%), 9 phím ≥10 ms. Chia
+theo nguyên nhân: `lex×1` 31 (tới 14 ms), `send` 12 (Claude desktop, ~2 ms), `ax` 10 (chỉ Safari, 19–71 ms, câu hỏi vùng
+chọn ở ô một dòng), khác 3. Tap bị tắt một lần (2026-12-04 18:22:55) nằm giữa hai dòng `CLIP +text … html`: nghi
+`ClipboardWatcher.poll` đọc pasteboard trên luồng chính, CHƯA chứng minh.
+
+Hai đường `prewarmLexicon` không phủ (test `wordEndAsksNothingNew` đỏ trước khi sửa): từ hiện đúng bằng phím gốc
+(`lexiconPreview` trả nil nhưng `trackLanguage` / `settleHabits` vẫn hỏi), và câu "có phải tiếng Việt" của `settleHabits`
+khi từ không phải tiếng Anh (chạy trên luồng chính ngay sau callback, không hiện trong `SLOW`). Đã làm: `lexiconPreview`
+báo mọi từ từ 2 chữ (kể cả VNI có chữ số, khi đó chỉ câu tiếng Việt); luồng nền hỏi CẢ HAI câu; lần hỏi trước đã cũ thì
+bỏ (`warmSeq`) để không dồn hàng trước trình kiểm tra chính tả. Dòng `SLOW` có thêm `hỏi=en|vi|rank|guess` (loại câu
+hỏi lọt vào callback, không có từ). `bench`: 1,49 µs/phím. CHƯA đo trên app thật: sau khi người dùng gõ vài phút, đếm
+`SLOW` có `lex>0` (kỳ vọng gần hết; còn lại là dấu cách tới trước luồng nền, từ một chữ, hoặc `hỏi=rank`).

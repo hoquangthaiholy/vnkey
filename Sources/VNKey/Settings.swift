@@ -589,9 +589,28 @@ final class SettingsController: NSObject, NSWindowDelegate {
             Card(rows: [row(L("Ngôn ngữ giao diện", "Interface language"), L("Đổi xong cửa sổ này tự mở lại.", "This window reopens after you change it."), languagePicker())]),
             title(L("Hiển thị", "Display")),
             Card(rows: [toggle(L("Hiện nhãn VN/EN cạnh con trỏ khi đổi chế độ", "Show a VN/EN label next to the caret when the mode changes"), key: Key.showHUD)]),
+            title(L("Đồng bộ", "Sync")),
+            Card(rows: [settingsSyncRow()]),
             title(L("Hệ thống", "System")),
             Card(rows: system),
         ])
+    }
+
+    private func settingsSyncRow() -> NSView {
+        let name = L("Đồng bộ thiết lập qua iCloud Drive", "Sync settings through iCloud Drive")
+        guard SettingsSync.isAvailable else {
+            let off = NSSwitch()
+            off.controlSize = .small
+            off.isEnabled = false
+            off.setAccessibilityLabel(name)
+            return row(name, L("Máy này chưa bật iCloud Drive.", "iCloud Drive is not turned on for this Mac."), off)
+        }
+        return toggle(
+            name,
+            L(
+                "Thiết lập, gõ tắt, từ điển của bạn và các từ luôn giữ một dạng được lưu dạng đọc được trong thư mục VNKey của iCloud Drive, để các máy Mac khác của bạn dùng chung. Thói quen gõ và clipboard không đồng bộ.",
+                "Settings, text shortcuts, your dictionary and words kept in one form are stored in readable form in the VNKey folder of iCloud Drive so your other Macs share them. Typing habits and the clipboard are not synced."),
+            key: Key.settingsSync)
     }
 
     private func languagePicker() -> NSPopUpButton {

@@ -41,7 +41,10 @@ final class Proofing {
         var color: NSColor { issue.isMisspelling ? .systemOrange : .systemRed }
     }
 
+    /// Chỉ đụng tới `reader` trên `queue` (cả lúc đổi cài đặt): việc soát chạy ở đó, không ở luồng chính. Luồng chính là
+    /// nơi event tap chạy, mà một lần soát đo được tới 100 ms khi phải hỏi gợi ý tiếng Anh của macOS (2026-12-04).
     private let reader = Proofreader()
+    private var checkEnglish = false
     private let queue = DispatchQueue(label: "vnkey.proofing", qos: .utility)
     private var timer: Timer?
     private var busy = false
@@ -178,14 +181,18 @@ final class Proofing {
         }
         // Bảng AI chỉ có khi máy có Apple Intelligence; không có thì không hiện nút ✦ và không theo dõi chuột.
         sentenceOn = sentence && SentenceFix.available
-        reader.config = config
-        reader.lexicon = lexicon
-        reader.context = context
-        if reader.checkEnglish != english || settingsSkip != skip {
-            reader.checkEnglish = english
+        if checkEnglish != english || settingsSkip != skip {
+            checkEnglish = english
             settingsSkip = skip
-            reader.skip = skip.union(sessionSkip)
             stale = true  // soát lại ở nhịp sau
+        }
+        let allSkip = skip.union(sessionSkip)
+        queue.async { [reader] in
+            reader.config = config
+            reader.lexicon = lexicon
+            reader.context = context
+            reader.checkEnglish = english
+            reader.skip = allSkip
         }
         guard on != enabled else { return }
         enabled = on
@@ -582,17 +589,32 @@ final class Proofing {
             return
         }
         stale = false
-        let start = CFAbsoluteTimeGetCurrent()
+        busy = true
         // Chỉ khi đang gõ thì từ ngay tại con trỏ mới là từ gõ dở; đi tới bằng phím điều hướng hay chuột thì soát cả nó.
-        let found = reader.check(snap.text, caret: lastInput == .typing ? snap.caret.map { $0 - snap.base } : nil)
-        let ms = (CFAbsoluteTimeGetCurrent() - start) * 1000
+        let caret = lastInput == .typing ? snap.caret.map { $0 - snap.base } : nil
+        // Soát ở luồng nền rồi hỏi luôn khung của các chỗ tìm được. Trong lúc đó `busy` chặn nhịp soát kế; chữ mà đổi
+        // giữa chừng thì nhịp sau thấy chữ khác với `text` và soát lại.
+        queue.async { [weak self, reader] in
+            let start = CFAbsoluteTimeGetCurrent()
+            let found = reader.check(snap.text, caret: caret)
+            let ms = (CFAbsoluteTimeGetCurrent() - start) * 1000
+            let kept = Array(found.prefix(Proofing.maxMarks))
+            let frames = kept.isEmpty ? [] : Proofing.frames(of: kept, in: snap)
+            DispatchQueue.main.async { self?.checked(snap, kept, total: found.count, frames, readMs: readMs, checkMs: ms) }
+        }
+    }
+
+    /// Kết quả một lần soát vừa về tới luồng chính.
+    private func checked(_ snap: Snapshot, _ found: [ProofIssue], total: Int, _ frames: [[CGRect]], readMs: Double, checkMs: Double) {
+        busy = false
+        guard enabled else { return }
         element = snap.element; text = snap.text; base = snap.base; caret = snap.caret
-        issues = Array(found.prefix(Proofing.maxMarks))
-        let kinds = Dictionary(grouping: issues, by: \.kind).map { "\($0.key.rawValue)=\($0.value.count)" }.sorted().joined(separator: " ")
+        issues = found
         if Log.enabled {
+            let kinds = Dictionary(grouping: issues, by: \.kind).map { "\($0.key.rawValue)=\($0.value.count)" }.sorted().joined(separator: " ")
             // Tên ứng dụng để đọc nhật ký biết dòng này thuộc về đâu (rê chuột và dán không sinh dòng KEY nào).
             let app = NSRunningApplication(processIdentifier: snap.pid)?.bundleIdentifier ?? "?"
-            Log.write(String(format: "PROOF soát %d ký tự: %d chỗ %@ đọc %.1fms soát %.1fms app=%@", snap.text.utf16.count, found.count, kinds, readMs, ms, app))
+            Log.write(String(format: "PROOF soát %d ký tự: %d chỗ %@ đọc %.1fms soát %.1fms (nền) app=%@", snap.text.utf16.count, total, kinds, readMs, checkMs, app))
         }
         guard !issues.isEmpty else {
             marks = []
@@ -603,15 +625,7 @@ final class Proofing {
             return
         }
         schedule(Proofing.busyInterval)
-        busy = true
-        let asked = issues
-        queue.async { [weak self] in
-            let frames = Proofing.frames(of: asked, in: snap)
-            DispatchQueue.main.async {
-                self?.busy = false
-                self?.draw(frames, snap)
-            }
-        }
+        draw(frames, snap)
     }
 
     private func draw(_ frames: [[CGRect]], _ snap: Snapshot) {
@@ -1095,7 +1109,8 @@ final class Proofing {
         let words = issue.text.lowercased().split(separator: " ").map(String.init)
         Log.write("PROOF \(forever ? "thêm vào từ điển" : "bỏ qua lần này") \(words.count) từ loại=\(issue.kind.rawValue)")
         sessionSkip.formUnion(words)
-        reader.skip = settingsSkip.union(sessionSkip)
+        let allSkip = settingsSkip.union(sessionSkip)
+        queue.async { [reader] in reader.skip = allSkip }
         if forever { ignore(words) }
         rescanSoon()
     }

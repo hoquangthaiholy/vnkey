@@ -33,12 +33,17 @@ enum ClipboardStore {
     }
 
     /// Ghi một lần sao chép mới. `files`: dữ liệu đi kèm theo đuôi tệp (ảnh "png", bản có định dạng "rtf"…).
+    /// Tệp đi kèm (tới hàng chục MB) được ghi ở luồng nền: luồng chính là nơi event tap chạy, ghi đĩa ở đó làm phím
+    /// đang gõ phải chờ. Mục chỉ vào lịch sử SAU khi tệp đã nằm trên đĩa, nên bảng clipboard không bao giờ thấy một mục
+    /// thiếu ảnh / thiếu định dạng. Thứ tự các lần sao chép được giữ (hàng đợi tuần tự).
     static func add(_ item: ClipItem, files: [String: Data] = [:]) {
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        // Sao chép lại cùng nội dung từ ứng dụng khác: bỏ các dạng cũ để không dán nhầm định dạng của lần trước.
-        for ext in sideExtensions where files[ext] == nil { try? FileManager.default.removeItem(at: sideURL(item.id, ext)) }
-        for (ext, data) in files { try? data.write(to: sideURL(item.id, ext), options: .atomic) }
-        change { $0.add(item) }
+        queue.async {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            // Sao chép lại cùng nội dung từ ứng dụng khác: bỏ các dạng cũ để không dán nhầm định dạng của lần trước.
+            for ext in sideExtensions where files[ext] == nil { try? FileManager.default.removeItem(at: sideURL(item.id, ext)) }
+            for (ext, data) in files { try? data.write(to: sideURL(item.id, ext), options: .atomic) }
+            DispatchQueue.main.async { change { $0.add(item) } }
+        }
     }
 
     /// Mọi thay đổi đi qua đây: dọn tệp đi kèm của mục vừa rời lịch sử rồi báo cho giao diện.
@@ -56,9 +61,11 @@ enum ClipboardStore {
     /// Ghi ra đĩa nếu có thay đổi. `wait`: chờ ghi xong (lúc thoát app).
     static func saveIfNeeded(wait: Bool = false) {
         guard history.dirty else { return }
-        let data = history.data(), target = url
+        // Mã hoá JSON cả lịch sử (có thể vài MB chữ) cũng làm ở luồng nền.
+        let snapshot = history, target = url
         history.markSaved()
         let write = {
+            let data = snapshot.data()
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try? data.write(to: target, options: .atomic)
         }
