@@ -91,6 +91,8 @@ private func text(_ s: String, _ t: TimeInterval = 0, app: String? = nil) -> Cli
         #expect(!ok(["public.utf8-plain-text", ClipPolicy.ownType]))
         #expect(!ok(["public.utf8-plain-text"], app: "com.secret"))
         #expect(!ok(["public.utf8-plain-text"], secure: true))
+        // Sao chép ở thiết bị khác (Universal Clipboard): đọc nó là ép macOS tải về, luồng chính đứng trong lúc tải.
+        #expect(!ok(["public.utf8-plain-text", "com.apple.is-remote-clipboard"]))
     }
 }
 

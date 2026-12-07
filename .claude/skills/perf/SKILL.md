@@ -169,3 +169,21 @@ báo mọi từ từ 2 chữ (kể cả VNI có chữ số, khi đó chỉ câu 
 bỏ (`warmSeq`) để không dồn hàng trước trình kiểm tra chính tả. Dòng `SLOW` có thêm `hỏi=en|vi|rank|guess` (loại câu
 hỏi lọt vào callback, không có từ). `bench`: 1,49 µs/phím. CHƯA đo trên app thật: sau khi người dùng gõ vài phút, đếm
 `SLOW` có `lex>0` (kỳ vọng gần hết; còn lại là dấu cách tới trước luồng nền, từ một chữ, hoặc `hỏi=rank`).
+
+### Tap bị tắt 2026-12-04 và clipboard (xem lại 2026-12-07)
+
+Nhật ký quanh sự cố: 32 giây không có dòng nào, rồi trong cùng 12 ms: `CLIP +text … html`, ứng dụng
+`com.apple.coreservices.UASharedPasteboardProgressUI` ra trước (bảng tiến trình của Universal Clipboard), `TAP bị hệ thống
+tắt`. Tức nội dung được sao chép ở THIẾT BỊ KHÁC: macOS chỉ tải nó về khi có người đọc, và `ClipboardWatcher.poll` đọc
+trên luồng chính. Nghi luồng chính đứng suốt lúc tải; nhật ký lúc đó không có số đo nên CHƯA chứng minh.
+
+Đã thêm để lần sau biết chắc: dòng `CLIP +…` có `đọc=…ms` và `từ-thiết-bị-khác` (pasteboard có kiểu
+`com.apple.is-remote-clipboard`); dòng `MAIN nhịp canh trễ … giây` khi nhịp canh 2 giây tới trễ hơn 1,5 giây (đồng hồ
+uptime, không tính lúc máy ngủ; App Nap cũng có thể làm trễ nên đọc kèm các dòng quanh nó); dòng `TAP bị hệ thống tắt`
+kèm độ trễ đó. Đo ngay trên app thật: một chuỗi 15 ký tự sao chép tại máy mất `đọc=7.4ms` trên luồng chính.
+CHƯA sửa nguyên nhân. Hai hướng: bỏ qua nội dung từ thiết bị khác (`ClipPolicy`, test được, nhưng lịch sử thiếu các lần
+đó), hoặc đọc pasteboard ở luồng nền (giữ tính năng, nhưng vẫn ép macOS tải mọi lần sao chép từ xa và chưa kiểm chứng).
+
+Người dùng chốt 2026-12-07: BỎ QUA nội dung từ thiết bị khác (`ClipPolicy.remoteType`, có test). Dòng log khi đó là
+`CLIP bỏ qua một lần sao chép (từ thiết bị khác)`; nhãn `từ-thiết-bị-khác` trên dòng `CLIP +…` không còn. Kiểu của
+pasteboard đọc được mà không làm macOS tải nội dung. CHƯA kiểm chứng với một lần sao chép thật từ iPhone / máy Mac khác.

@@ -83,13 +83,28 @@ final class KeyTap {
         return true
     }
 
+    /// Lúc nhịp canh 2 giây gần nhất chạy (đồng hồ uptime: không tính lúc máy ngủ).
+    private var lastWatch: UInt64 = 0
+
     /// macOS tự tắt tap khi callback chậm hoặc sau khi ngủ máy: gọi định kỳ để bật lại.
-    func ensureEnabled() {
+    /// `watchdog`: lần gọi từ nhịp canh 2 giây trên luồng chính. Nhịp tới trễ nghĩa là luồng chính (nơi event tap chạy)
+    /// đã không chạy được trong khoảng đó: ghi lại, vì đó là lúc phím phải chờ và macOS có thể tắt tap (2026-12-04 tap
+    /// bị tắt mà nhật ký không cho biết luồng chính đã đứng bao lâu).
+    func ensureEnabled(watchdog: Bool = false) {
+        var late = ""
+        if watchdog {
+            let now = DispatchTime.now().uptimeNanoseconds
+            if lastWatch != 0, now - lastWatch > 3_500_000_000 {
+                late = String(format: " (nhịp canh trễ %.1f giây)", Double(now - lastWatch) / 1e9 - 2)
+                Log.write("MAIN nhịp canh trễ" + String(format: " %.1f giây", Double(now - lastWatch) / 1e9 - 2) + ": luồng chính đã không chạy")
+            }
+            lastWatch = now
+        }
         guard let p = port, !CGEvent.tapIsEnabled(tap: p) else { return }
         CGEvent.tapEnable(tap: p, enable: true)
         held.clear()
         if CGEvent.tapIsEnabled(tap: p) {
-            Log.write("TAP bị hệ thống tắt -> đã bật lại")
+            Log.write("TAP bị hệ thống tắt -> đã bật lại" + late)
             reset("tap bật lại", .system)
         } else {
             // Không bật lại được (thường là quyền Trợ năng vừa bị thu hồi): bỏ tap này để `isRunning` thành
@@ -621,6 +636,9 @@ final class KeyTap {
             }
         }
         pacedRunning = false
+        // Hàng đợi vừa cạn: kiểm lại màn hình như các kiểu gửi khác (trước 2026-12-07 kiểu `paced` không có dòng `VERIFY`
+        // nào, nên nhật ký không cho biết nó ra đúng chữ hay không).
+        verifyScreen(mode: "paced")
     }
 
     /// Khi bật nhật ký: sau một lần sửa chữ, đọc lại nội dung ô nhập ở luồng nền và ghi `VERIFY` nếu

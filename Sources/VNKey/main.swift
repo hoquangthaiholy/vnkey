@@ -171,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Thêm vào `.common` để vẫn chạy khi menu đang mở (lúc đó vòng lặp ở chế độ theo dõi sự kiện).
         let watchdog = Timer(timeInterval: 2, repeats: true) { [unowned self] _ in
             if !tap.isRunning, tap.start() { Log.write("TAP đã khởi động (có quyền Trợ năng)") }
-            tap.ensureEnabled()
+            tap.ensureEnabled(watchdog: true)
             checkInputSource()  // lưới an toàn nếu lỡ một thông báo đổi bàn phím
             onboarding?.update(ready: tap.isRunning)
             ticks += 1

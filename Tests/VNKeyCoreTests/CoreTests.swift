@@ -451,6 +451,9 @@ func typeInto(
         #expect(SendPlanner.pacing(app: "com.apple.Safari", url: "https://x.com/home", inWebContent: false) == P.none)
         #expect(SendPlanner.pacing(app: "com.apple.Safari", url: nil, inWebContent: true) == P.whole)
         #expect(SendPlanner.pacing(app: "com.google.Chrome", url: docs, inWebContent: true) == P.none)
+        // Ô soạn thư của Outlook là nội dung web: "ww" không trả lại "w" (người dùng báo 2026-12-07, 9/28 lần sửa lệch).
+        #expect(SendPlanner.pacing(app: "com.microsoft.Outlook", url: nil, inWebContent: true) == P.whole)
+        #expect(SendPlanner.pacing(app: "com.microsoft.Outlook", url: nil, inWebContent: false) == P.none)
         func plan(_ bs: Int, _ text: String, _ pass: Bool, _ pacing: P = .perCharacter, sel: Int? = nil) -> SendPlan {
             SendPlanner.plan(backspaces: bs, text: text, passKey: pass, app: "com.apple.Safari", selection: sel, fixAutocomplete: true, role: "AXTextArea", pacing: pacing)
         }

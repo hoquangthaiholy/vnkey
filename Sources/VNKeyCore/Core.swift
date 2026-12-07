@@ -158,7 +158,9 @@ public enum SendPlanner {
         /// Xoá, nghỉ, rồi mỗi ký tự một sự kiện.
         case perCharacter
     }
-    public static let pacedApps: Set<String> = ["com.apple.Safari", "com.apple.SafariTechnologyPreview"]
+    /// Outlook (thêm 2026-12-07): ô soạn thư là nội dung web; chữ không đổi sau lần sửa ở 9/28 lần gửi kiểu `plain`
+    /// ("ww" vẫn là "ư"), cùng triệu chứng với trang web trong Safari. CHƯA kiểm chứng kiểu `paced` chữa được ở Outlook.
+    public static let pacedApps: Set<String> = ["com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.microsoft.Outlook"]
     public static let perCharacterHosts: Set<String> = ["docs.google.com"]
     /// Khoảng nghỉ sau phím xoá lùi ở kiểu `paced` (giây): gấp đôi mức 15 ms đã đo là đủ.
     public static let pacedPause = 0.03

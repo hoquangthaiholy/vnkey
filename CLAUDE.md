@@ -126,6 +126,13 @@ Hợp đồng giữa engine và app là `Output { backspaces, text, passKey }`. 
   giữ lại phím người dùng gõ trong lúc chờ. Người dùng xác nhận 2026-11-30 gõ đúng trong Google Docs (4 lần gửi, chưa
   lần nào phải giữ phím: `PACED giữ phím`). X, Gemini và các trang khác với kiểu `paced` CHƯA kiểm chứng; Sheets /
   Slides chưa thử. Kiểu `overwrite` không còn tác dụng ở Safari (paced đi trước).
+- Outlook (`com.microsoft.Outlook`, người dùng báo 2026-12-07: "ww" không trả lại "w"). Engine đúng; ô soạn thư là nội
+  dung web (`AXTextArea` trong `AXWebArea`) và với kiểu `plain` chữ trên màn hình không đổi ở 9/28 lần xoá-rồi-gõ (riêng
+  "ww" lệch 5/5), cùng triệu chứng với trang web trong Safari. Bản sửa: thêm Outlook vào `SendPlanner.pacedApps`. Sau
+  đó 4 lần gửi `paced`, 3 `VERIFY khớp`, 0 lệch, "ww" đúng 1/1: mẫu NHỎ, chưa coi là dứt. Chưa chứng minh nguyên nhân
+  là thứ tự phím. Ứng dụng khác có ô soạn là nội dung web mà lệch kiểu này thì thử thêm vào `pacedApps` trước.
+- Kiểu `paced` cũng ghi `VERIFY` (từ 2026-12-07, lúc hàng đợi cạn trong `KeyTap.drainPaced`); trước đó nó không có dòng
+  kiểm chứng nào, nên 105 lần gửi `paced` ở Safari sáng 2026-12-07 không cho biết chữ ra đúng hay sai.
 - Khi bật nhật ký, sau mỗi lần sửa chữ VNKey đọc lại ô nhập và ghi `VERIFY khớp` / `VERIFY LỆCH`. Tìm
   `VERIFY LỆCH` trước tiên khi người dùng báo chữ ra sai: nó chỉ đúng phím gây lệch.
 
@@ -136,6 +143,12 @@ Hợp đồng giữa engine và app là `Output { backspaces, text, passKey }`. 
   (`iCloud Drive/VNKey/items/`) chứa nguyên văn thứ người dùng đã sao chép: riêng tư như nhật ký, không đọc ra,
   không dán vào câu trả lời. `Log.write` cho clipboard chỉ ghi loại và độ dài. Thử đồng bộ thì trỏ khoá ẩn
   `clipboardSyncFolder` sang thư mục tạm. Đồng bộ qua iCloud thật chưa được kiểm chứng.
+- Nội dung sao chép ở THIẾT BỊ KHÁC (Universal Clipboard, pasteboard có kiểu `com.apple.is-remote-clipboard`) KHÔNG
+  được ghi vào lịch sử (`ClipPolicy.remoteType`; người dùng chốt 2026-12-07). macOS chỉ tải nội dung đó khi có ứng dụng
+  đọc, và `ClipboardWatcher.poll` đọc trên luồng chính: lần tap bị tắt 2026-12-04 nằm sát một lần đọc như vậy (bảng
+  `UASharedPasteboardProgressUI` ra trước cùng lúc); nghi là nguyên nhân, CHƯA chứng minh, và chưa thử với một lần sao
+  chép thật từ thiết bị khác. Để lần sau biết chắc: dòng `CLIP +…` có `đọc=…ms`, dòng `MAIN nhịp canh trễ … giây` khi
+  luồng chính không chạy quá 1,5 giây, dòng `TAP bị hệ thống tắt` kèm độ trễ đó.
 - Soát lỗi (`Proofing.swift`) đọc chữ của ô đang nhập qua Trợ năng mỗi 0,15–0,6 giây ở hàng đợi nền (không nằm
   trong callback của tap), không bao giờ đọc ô mật khẩu, không lưu và không ghi chữ vào nhật ký (dòng `PROOF` chỉ có
   số lượng, loại, thời gian). Ứng dụng AppKit trả lời `AXBoundsForRange` theo số ký tự và cho ghi `AXSelectedText`
@@ -261,7 +274,11 @@ Hợp đồng giữa engine và app là `Output { backspaces, text, passKey }`. 
   `~/Library/Application Support/VNKey/lexicon-cache.json` (`LexiconCacheStore`, mỗi 5 phút và lúc thoát; đổi bản macOS
   thì bỏ). Nó là danh sách từ người dùng từng gõ: riêng tư như `usage.json`, không đọc ra, không dán. Thói quen gõ được
   ghi NGOÀI callback của event tap (`Engine.deferHabits`, `settleHabits` gọi bằng `DispatchQueue.main.async` trong
-  `KeyTap`). Cả hai làm 2026-12-04 vì phím kết thúc từ chậm 2–7 ms do hỏi NSSpellChecker; chưa đo lại trên app thật.
+  `KeyTap`). Cả hai làm 2026-12-04 vì phím kết thúc từ chậm 2–7 ms do hỏi NSSpellChecker. Đo lại 2026-12-07 trên nhật ký
+  thật: 9.704 phím, 56 phím ≥2 ms (0,58%, trước 2,4%), trong đó 31 còn hỏi từ điển trong callback. Sau khi
+  `Engine.lexiconPreview` báo mọi từ từ 2 chữ và `KeyTap.prewarmLexicon` hỏi cả hai câu (Anh, Việt), bỏ lần hỏi đã cũ:
+  0 phím chậm do từ điển trên 1.692 phím (mẫu nhỏ). Dòng `SLOW` có `hỏi=en|vi|rank|guess`. Phím chậm còn lại gần hết ở
+  Safari: câu hỏi vùng chọn ở ô một dòng (tới 63 ms, cả khi người dùng tự bấm xoá lùi). Chi tiết: skill `perf`.
 - Luồng chính là nơi event tap chạy: việc nặng ở đó làm phím chờ dù nằm ngoài callback. Từ 2026-12-04 bộ soát lỗi
   (`reader.check`) chạy ở hàng đợi `vnkey.proofing` và `reader` CHỈ được đụng tới trên hàng đợi đó; `SystemLexicon` và
   `UsageModel` có khoá để engine (luồng chính) và bộ soát (luồng nền) dùng chung. `KeyTap.prewarmLexicon` hỏi trước từ
