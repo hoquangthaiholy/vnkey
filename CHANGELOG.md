@@ -1,5 +1,20 @@
 # Nhật ký thay đổi (CHANGELOG)
 
+## [2.1.4] - 2026-12-07
+Gõ nhẹ hơn, sửa gõ "ww" trong Outlook, và đồng bộ thiết lập qua iCloud Drive.
+
+### Sửa lỗi
+- **Outlook**: gõ "ww" để trả "ư" về "w" không có tác dụng, và thỉnh thoảng dấu không lên trong ô soạn thư. Outlook giờ dùng cách gửi chữ "xoá, chờ 30 ms, rồi gõ" như trang web trong Safari. Mới được thử vài lần.
+- Từ bị trả về tiếng Anh ("did"), bạn xoá rồi gõ lại bằng phím khác cho ra đúng chữ tiếng Việt ("ddi" ra "đi"): lần sau chuỗi phím cũ giữ tiếng Việt.
+- Lịch sử bảng tạm không còn ghi nội dung sao chép từ iPhone hay máy Mac khác (Universal Clipboard): đọc nội dung đó buộc macOS tải về và có thể làm bộ gõ khựng lại.
+
+### Hiệu năng
+- Phím kết thúc từ (dấu cách, Enter) không còn phải chờ từ điển của macOS: VNKey hỏi trước ở luồng nền trong lúc bạn còn gõ, và nhớ câu trả lời qua các lần mở app. Số phím chậm từ 2 ms trở lên giảm từ khoảng 2,4% xuống dưới 1%.
+- Việc soát lỗi, ghi lịch sử bảng tạm và lưu thói quen gõ chuyển sang luồng nền, không còn chen vào lúc bạn gõ.
+
+### Mới
+- **Đồng bộ thiết lập qua iCloud Drive** (Cài đặt › Chung, mặc định tắt): thiết lập, gõ tắt, từ điển của bạn và các từ luôn giữ một dạng dùng chung giữa các máy Mac. Thói quen gõ và bảng tạm không đồng bộ. Chưa được thử trên hai máy thật.
+
 ## [2.1.3] - 2026-11-30
 VNKey nhớ được từ bạn muốn giữ tiếng Việt, và gõ lại được sau khi lỡ gõ dư phím dấu.
 
