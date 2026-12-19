@@ -134,17 +134,36 @@ public enum SendPlanner {
     /// không gạt được nó, và phím xoá lùi đầu tiên chỉ gạt gợi ý chứ không xoá chữ.
     public static let nudgeApps: Set<String> = ["com.apple.campo", "com.apple.Spotlight"]
 
-    /// App có gợi ý tự điền ngay trong ô nhập dưới dạng vùng bôi chọn.
-    public static let emptyCharApps: Set<String> = [
-        "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser",
-        "com.apple.Safari", "org.mozilla.firefox", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
-        "com.microsoft.Excel",
+    /// Trình duyệt: thanh địa chỉ có gợi ý tự điền nối đuôi dưới dạng vùng bôi chọn. Gồm cả các trình duyệt cùng nhân
+    /// (Cốc Cốc, Chromium, Zen, Orion…): thêm 2026-12-15 theo danh sách các bộ gõ kiểu xoá lùi khác phải xử lý riêng, CHƯA
+    /// gõ thử trên từng cái. Bản Beta / Dev / Canary / Nightly (mã của bản chính + một đuôi) do `isBrowser` nhận.
+    public static let browserApps: Set<String> = [
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview",
+        "com.google.Chrome", "org.chromium.Chromium", "com.microsoft.edgemac", "com.brave.Browser",
+        "company.thebrowser.Browser", "company.thebrowser.dia", "com.vivaldi.Vivaldi",
+        "com.operasoftware.Opera", "com.operasoftware.OperaGX", "com.operasoftware.OperaNext", "com.operasoftware.OperaDeveloper",
+        "com.coccoc.Coccoc", "ru.yandex.desktop.yandex-browser", "com.naver.Whale",
+        "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly", "app.zen-browser.zen",
+        "com.kagi.kagimacOS", "com.duckduckgo.macos.browser",
     ]
+
+    /// Là trình duyệt: có trong `browserApps`, hoặc là một bản khác kênh của nó (`com.google.Chrome.beta`,
+    /// `com.microsoft.edgemac.Dev`…). Web app cài từ trình duyệt (`com.google.Chrome.app.<mã>`) KHÔNG tính: đó là trang
+    /// web không có thanh địa chỉ. Chỉ hai lần tra bảng băm, gọi được ở mỗi lần sửa chữ.
+    public static func isBrowser(_ app: String) -> Bool {
+        if browserApps.contains(app) { return true }
+        guard let dot = app.lastIndex(of: ".") else { return false }
+        return browserApps.contains(String(app[..<dot]))
+    }
+
+    /// App có gợi ý tự điền ngay trong ô nhập dưới dạng vùng bôi chọn: trình duyệt và Excel.
+    public static let emptyCharApps: Set<String> = browserApps.union(["com.microsoft.Excel"])
+    public static func usesEmptyChar(_ app: String) -> Bool { app == "com.microsoft.Excel" || isBrowser(app) }
 
     public static let emptyChar = "\u{202F}"
 
     /// Trình duyệt: nơi kiểu "bôi chọn rồi gõ đè" được dùng cho vùng soạn thảo của trang web (khi người dùng bật).
-    public static let overwriteApps: Set<String> = emptyCharApps.subtracting(["com.microsoft.Excel"])
+    public static let overwriteApps: Set<String> = browserApps
 
     /// Trang web trong Safari (người dùng báo 2026-11-30: Google Docs, rồi X và Gemini): ký tự phát ngay sau phím xoá
     /// lùi chen lên TRƯỚC phím xoá ("toi" + xoá 2 + "ôi" ra "toi" ở X / Gemini theo `VERIFY LỆCH`), kể cả phím chữ
@@ -181,8 +200,16 @@ public enum SendPlanner {
     }
 
     /// Có đáng hỏi Accessibility về vùng bôi chọn không (mỗi lần hỏi có thể mất 10–20 ms ở Safari).
+    /// Chỉ app có gợi ý tự điền nối đuôi thật sự (trình duyệt, Excel): ứng dụng chat báo `AXComboBox` nhưng không có
+    /// gợi ý thì hỏi chỉ tốn 10–40 ms đồng bộ trong callback mà câu trả lời không dùng vào việc gì.
     public static func shouldAskSelection(app: String, role: String) -> Bool {
-        !nudgeApps.contains(app) && isSuggestionField(role: role)
+        usesEmptyChar(app) && isSuggestionField(role: role)
+    }
+
+    /// Có hỏi vùng bôi chọn ngay trước khi gửi phím sửa chữ không? Trình duyệt không cần: kế hoạch `emptyChar`
+    /// đúng cả khi có gợi ý, nên bỏ hẳn lời gọi Accessibility đồng bộ khỏi callback. Excel giữ như cũ chờ kiểm chứng.
+    public static func asksSelectionOnSend(app: String) -> Bool {
+        app == "com.microsoft.Excel"
     }
 
     /// - Parameters:
@@ -220,7 +247,7 @@ public enum SendPlanner {
                 // "nuốt" để gạt gợi ý hay không thì con trỏ vẫn về lại cuối.
                 steps += [.arrowLeft, .arrowRight]
                 mode = "nudge"
-            } else if emptyCharApps.contains(app), selection == nil, role == "?" || isSuggestionField(role: role) {
+            } else if selection == nil, role == "?" || isSuggestionField(role: role), usesEmptyChar(app) {
                 // Không biết có gợi ý hay không: chèn một ký tự rỗng để "chốt" nó, rồi xoá luôn ký tự đó.
                 // Khi Accessibility đã báo sel = 0 thì không có gợi ý nào, cứ xoá như thường.
                 steps.append(.text(emptyChar))
@@ -231,7 +258,7 @@ public enum SendPlanner {
         // Vùng soạn thảo của trang web (ô chat dựng bằng React / Angular…): mỗi phím xoá là một lần trang sửa nội dung
         // và vẽ lại, nên "xoá 3 rồi chèn" là bốn lần sửa cho một dấu. Bôi chọn lùi rồi gõ đè: trang chỉ sửa MỘT lần.
         // Chỉ khi có chữ để gõ đè; chỉ xoá thì vẫn xoá như thường.
-        if n > 0, overwrite, mode == "plain", !text.isEmpty, role == "AXTextArea", overwriteApps.contains(app) {
+        if n > 0, overwrite, mode == "plain", !text.isEmpty, role == "AXTextArea", isBrowser(app) {
             steps.append(.selectLeft(n))
             n = 0
             mode = "overwrite"
@@ -429,6 +456,20 @@ public enum FocusPolicy {
         case .pointer, .navigation: return .refreshInBackground
         case .shortcut, .fieldExit, .appSwitch, .system: return .drop
         }
+    }
+
+    /// Số lần tra lại tối đa cho một lần tiêu điểm đổi (chặn vòng lặp nếu ứng dụng mỗi lần trả một phần tử khác).
+    public static let maxSecondLooks = 2
+
+    /// Lần tra vừa rồi thấy một thứ KHÔNG phải ô nhập (tiêu đề, nút, nhóm) trong khi người dùng đang gõ: nhiều ứng dụng
+    /// chat dời tiêu điểm vào ô nhập sau phím đầu tiên, nên lần tra ở phím đó nhớ nhầm phần tử cũ (nhật ký 2026-12-14:
+    /// `role=AXHeading` / `AXGroup` / `AXPopUpButton`, kèm `VERIFY LỆCH` giả vì đọc nhầm phần tử). Tra lại một nhịp sau, ở
+    /// luồng nền. Tra lại mà vẫn đúng phần tử đó (`confirmed`) thì tin: ứng dụng thật sự nhận chữ ở đó.
+    /// `?` (ứng dụng không trả lời) và `AXWebArea` (trang tự xử lý phím) không tra thêm: hỏi nữa cũng vậy.
+    public static func needsSecondLook(role: String, confirmed: Bool, looksSoFar: Int) -> Bool {
+        if confirmed || looksSoFar >= maxSecondLooks { return false }
+        if role == "?" || role == "AXWebArea" || role == "AXTextArea" { return false }
+        return !SendPlanner.isSuggestionField(role: role)
     }
 
     /// Phím xoá lùi đang lặp (giữ phím) dùng lại câu trả lời của lần nhấn đầu thay vì hỏi vùng chọn mỗi lần.

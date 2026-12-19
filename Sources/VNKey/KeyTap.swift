@@ -388,6 +388,8 @@ final class KeyTap {
         /// Ứng dụng có trả lời được câu hỏi về vùng bôi chọn không; sai một lần thì thôi hỏi.
         var canAskSelection: Bool
         var pacing = SendPlanner.Pacing.none
+        /// Vai trò không phải ô nhập nhưng tra lại vẫn ra đúng phần tử này: không tra thêm (`FocusPolicy.needsSecondLook`).
+        var confirmed = false
         var created = DispatchTime.now().uptimeNanoseconds
     }
     /// Lưới an toàn: tiêu điểm đôi khi đổi mà không có sự kiện nào báo (trang web tự chuyển ô),
@@ -396,6 +398,8 @@ final class KeyTap {
     private var focusCache: FocusCache?
     /// Tăng mỗi lần tiêu điểm có thể đã đổi; kết quả tra cứu nền của đợt cũ bị bỏ.
     private var focusEpoch = 0
+    /// Số lần đã tra lại vì vai trò không phải ô nhập, tính từ lần tiêu điểm đổi gần nhất.
+    private var secondLooks = 0
     private var lookupPending = false
     private let axQueue = DispatchQueue(label: "local.vnkey.ax", qos: .userInteractive)
 
@@ -404,6 +408,7 @@ final class KeyTap {
 
     private func focusMayHaveChanged(_ event: FocusPolicy.Event) {
         focusEpoch += 1
+        secondLooks = 0
         lastBackspaceRoute = nil
         switch FocusPolicy.action(after: event) {
         case .drop:
@@ -442,14 +447,32 @@ final class KeyTap {
                 if current {
                     var c = c
                     // Cùng một ô mà trước đó đã hỏi vùng chọn thất bại thì không hỏi lại.
-                    if let o = self.focusCache, !o.canAskSelection, let a = o.element, let b = c.element, CFEqual(a, b) {
-                        c.canAskSelection = false
+                    if let o = self.focusCache, let a = o.element, let b = c.element, CFEqual(a, b) {
+                        if !o.canAskSelection { c.canAskSelection = false }
+                        c.confirmed = true  // tra lại vẫn là phần tử cũ
                     }
                     self.focusCache = c
                 }
-                Log.write(String(format: "FOCUS nền %.2fms app=%@ role=%@%@%@", ms, c.app, c.role, c.pacing == .none ? "" : " paced=\(c.pacing)", current ? "" : " (bỏ: tiêu điểm đã đổi)"))
+                let again = current && self.secondLookIfNeeded()
+                Log.write(String(format: "FOCUS nền %.2fms app=%@ role=%@%@%@%@", ms, c.app, c.role, c.pacing == .none ? "" : " paced=\(c.pacing)", current ? "" : " (bỏ: tiêu điểm đã đổi)", again ? " (không phải ô nhập: tra lại sau 0,15 giây)" : ""))
             }
         }
+    }
+
+    /// Phần tử vừa nhớ không phải ô nhập: hẹn tra lại ở luồng nền sau một nhịp, để ô nhập (nếu ứng dụng vừa dời tiêu
+    /// điểm vào đó) kịp nhận tiêu điểm. Trong lúc chờ vẫn dùng thông tin đang có; không chặn phím nào.
+    @discardableResult private func secondLookIfNeeded() -> Bool {
+        guard let c = focusCache,
+            FocusPolicy.needsSecondLook(role: c.role, confirmed: c.confirmed, looksSoFar: secondLooks)
+        else { return false }
+        secondLooks += 1
+        let epoch = focusEpoch
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, self.focusEpoch == epoch, self.focusCache != nil else { return }
+            self.focusCache!.created = 0
+            self.prefetchFocus()
+        }
+        return true
     }
 
     /// Chạy được trên luồng bất kỳ: không đụng tới trạng thái của KeyTap.
@@ -518,7 +541,9 @@ final class KeyTap {
 
     /// Ô đang thực sự nhận phím. Khác với app "ở trước": Spotlight và các bảng nổi
     /// nhận phím mà không trở thành app ở trước.
-    private func focus() -> Focus {
+    /// `forSend`: phím sửa chữ sắp gửi; chỉ Excel mới hỏi vùng bôi chọn (trình duyệt dùng nhánh `emptyChar`),
+    /// còn Backspace của người dùng gọi không tham số để luôn biết có gợi ý đang bôi chọn hay không.
+    private func focus(forSend: Bool = false) -> Focus {
         let t0 = DispatchTime.now().uptimeNanoseconds
         var askedAX = false
         defer {
@@ -532,9 +557,12 @@ final class KeyTap {
             focusCache = KeyTap.lookUpFocus(fallbackApp: frontApp)
             note = "lookup"
             askedAX = true
+            if secondLookIfNeeded() { note += "(không phải ô nhập: tra lại sau)" }
         }
         var f = Focus(app: focusCache!.app, role: focusCache!.role, selection: nil, note: note, pacing: focusCache!.pacing)
-        guard let el = focusCache!.element, focusCache!.canAskSelection else { return f }
+        guard forSend ? SendPlanner.asksSelectionOnSend(app: f.app) : true,
+            let el = focusCache!.element, focusCache!.canAskSelection
+        else { return f }
         askedAX = true
         var range: CFTypeRef?
         let err = AXUIElementCopyAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, &range)
@@ -549,9 +577,10 @@ final class KeyTap {
     }
 
     private func send(_ out: Output, original: CGEvent?, _ proxy: CGEventTapProxy) {
-        // Chỉ hỏi Accessibility khi sắp xoá lùi: đó là lúc gợi ý tự điền có thể làm hỏng kết quả.
-        // Không xoá lùi thì không hỏi lại; trang cần kiểu `paced` hay không lấy từ lần tra cứu đã nhớ.
-        let f = out.backspaces > 0 && fixAutocomplete ? focus() : Focus(app: frontApp, pacing: focusCache?.pacing ?? .none)
+        // Chỉ hỏi Accessibility khi sắp xoá lùi: đó là lúc gợi ý tự điền có thể làm hỏng kết quả. Phím sửa chữ
+        // của trình duyệt đi thẳng nhánh `emptyChar`, không hỏi vùng bôi chọn; trang cần kiểu `paced` hay không
+        // lấy từ lần tra cứu đã nhớ.
+        let f = out.backspaces > 0 && fixAutocomplete ? focus(forSend: true) : Focus(app: frontApp, pacing: focusCache?.pacing ?? .none)
         let plan = SendPlanner.plan(
             backspaces: out.backspaces, text: out.text, passKey: out.passKey, app: f.app, selection: f.selection,
             fixAutocomplete: fixAutocomplete, role: f.role, overwrite: overwriteInBrowsers, pacing: f.pacing)

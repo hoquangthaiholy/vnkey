@@ -144,6 +144,56 @@ import Testing
         }
     }
 
+    /// Bản Beta / Dev / Canary và các trình duyệt cùng nhân (Cốc Cốc, Chromium, Zen…) có thanh địa chỉ tự điền y như bản
+    /// chính: không biết vùng chọn thì cũng phải chốt gợi ý bằng ký tự rỗng, nếu không phím xoá đầu chỉ gạt gợi ý ("toôi").
+    @Test(arguments: [
+        "com.apple.SafariTechnologyPreview", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary",
+        "org.chromium.Chromium", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev", "com.microsoft.edgemac.Canary",
+        "com.brave.Browser.beta", "com.brave.Browser.nightly", "com.coccoc.Coccoc", "org.mozilla.firefoxdeveloperedition",
+        "org.mozilla.nightly", "com.operasoftware.OperaGX", "com.vivaldi.Vivaldi.snapshot", "app.zen-browser.zen",
+        "com.kagi.kagimacOS", "com.duckduckgo.macos.browser", "ru.yandex.desktop.yandex-browser", "com.naver.Whale",
+        "company.thebrowser.dia",
+    ])
+    func browserFamiliesUseEmptyChar(app: String) {
+        #expect(SendPlanner.isBrowser(app))
+        #expect(plan(1, "ô", app: app, sel: nil, role: "AXTextField").steps == [.text(SendPlanner.emptyChar), .backspace(2), .text("ô")])
+        #expect(plan(1, "ô", app: app, sel: nil, role: "?").mode == "emptyChar")
+        #expect(plan(1, "ô", app: app, sel: 0, role: "AXTextField").mode == "plain")
+        #expect(plan(1, "ô", app: app, sel: nil, role: "AXTextArea").mode == "plain")
+    }
+
+    /// Web app cài từ trình duyệt (`….app.<mã>`) là trang web không có thanh địa chỉ; ứng dụng thường thì càng không.
+    @Test(arguments: [
+        "com.google.Chrome.app.abcdefgh", "com.microsoft.edgemac.app.xyz", "com.brave.Browser.app.xyz", "com.apple.TextEdit",
+        "com.google.ChromeRemoteDesktop", "com.apple.SafariBookmarksSyncAgent", "com.google.GeminiMacOS", "",
+    ])
+    func nonBrowsersStayPlain(app: String) {
+        #expect(!SendPlanner.isBrowser(app))
+        #expect(plan(1, "ô", app: app, sel: nil, role: "?").mode == "plain")
+    }
+
+    @Test func excelStillUsesEmptyCharButNeverOverwrites() {
+        #expect(plan(1, "ô", app: "com.microsoft.Excel", sel: nil).mode == "emptyChar")
+        #expect(!SendPlanner.isBrowser("com.microsoft.Excel"))
+        let p = SendPlanner.plan(backspaces: 1, text: "ô", passKey: false, app: "com.google.Chrome.beta", selection: nil, fixAutocomplete: true, role: "AXTextArea", overwrite: true)
+        #expect(p.mode == "overwrite")
+    }
+
+    /// Chỉ hỏi vùng bôi chọn ở app thật sự có gợi ý tự điền nối đuôi (trình duyệt, Excel). Ứng dụng chat báo
+    /// AXComboBox như opencode desktop không có gợi ý đó; hỏi luôn mất 10–40 ms đồng bộ trong callback.
+    @Test func selectionQuestionIsNarrowedToInlineSuggestions() {
+        #expect(SendPlanner.shouldAskSelection(app: "com.apple.Safari", role: "AXTextField"))
+        #expect(SendPlanner.shouldAskSelection(app: "com.google.Chrome", role: "AXComboBox"))
+        #expect(SendPlanner.shouldAskSelection(app: "com.microsoft.Excel", role: "AXTextField"))
+        #expect(!SendPlanner.shouldAskSelection(app: "ai.opencode.desktop", role: "AXComboBox"))
+        #expect(!SendPlanner.shouldAskSelection(app: "com.apple.TextEdit", role: "AXTextField"))
+        #expect(!SendPlanner.shouldAskSelection(app: "com.apple.Safari", role: "AXTextArea"))
+        // Phím sửa chữ của trình duyệt không hỏi vùng chọn; Backspace người dùng vẫn hỏi.
+        #expect(!SendPlanner.asksSelectionOnSend(app: "com.apple.Safari"))
+        #expect(!SendPlanner.asksSelectionOnSend(app: "com.google.Chrome"))
+        #expect(SendPlanner.asksSelectionOnSend(app: "com.microsoft.Excel"))
+    }
+
     @Test func selectionWinsOverAppLists() {
         for app in ["com.google.Chrome", "com.apple.campo", "com.apple.TextEdit"] {
             let p = plan(1, "ô", app: app, sel: 3)
@@ -229,6 +279,13 @@ struct Field {
         /// Ô soạn thảo của trang web khác trong Safari (X, Gemini; theo `VERIFY LỆCH` 2026-11-30): nhận đủ chữ của mỗi sự
         /// kiện, nhưng phím xoá lùi cũng được xử lý trễ như ở Google Docs.
         case safariPage
+        /// Trang web trong trình duyệt Chromium khi cây trợ năng của trang chưa bật: VNKey không biết vai trò ô
+        /// (`role=?`, không hỏi được vùng chọn) nên gửi kiểu `emptyChar`. Trang không có gợi ý nối đuôi.
+        case chromiumPageUnknown
+        /// Thanh địa chỉ của trình duyệt Chromium khi không hỏi được gì (`role=?`): có gợi ý bôi chọn sau con trỏ.
+        case chromiumBarUnknown
+        /// Ô chat của ứng dụng Electron báo `AXComboBox` nhưng không có gợi ý tự điền nối đuôi (opencode desktop).
+        case chatCombo
     }
 
     let kind: Kind
@@ -243,13 +300,16 @@ struct Field {
         switch kind {
         case .plain: return "com.apple.TextEdit"
         case .spotlight: return "com.apple.campo"
-        case .browser, .browserPage: return "com.google.Chrome"
+        case .browser, .browserPage, .chromiumPageUnknown, .chromiumBarUnknown: return "com.google.Chrome"
         case .docsSafari, .safariPage: return "com.apple.Safari"
+        case .chatCombo: return "ai.opencode.desktop"
         }
     }
     var role: String {
         switch kind {
         case .browserPage, .docsSafari, .safariPage: return "AXTextArea"
+        case .chromiumPageUnknown, .chromiumBarUnknown: return "?"
+        case .chatCombo: return "AXComboBox"
         default: return "AXTextField"
         }
     }
@@ -276,8 +336,10 @@ struct Field {
             text.remove(at: index)
         }
     }
-    /// Điều Accessibility báo về vùng chọn; nil khi app quyết định không hỏi (như KeyTap.focus).
+    /// Điều Accessibility báo về vùng chọn khi người dùng tự bấm Backspace; nil khi app không hỏi.
     var axSelection: Int? { SendPlanner.shouldAskSelection(app: app, role: role) ? selected.count : nil }
+    /// Vùng chọn trên đường gửi phím sửa chữ: KeyTap chỉ hỏi ở Excel; trình duyệt đi thẳng nhánh emptyChar.
+    var sendSelection: Int? { app == "com.microsoft.Excel" ? axSelection : nil }
 
     private var index: String.Index { text.index(text.startIndex, offsetBy: caret) }
 
@@ -296,9 +358,9 @@ struct Field {
         caret += s.count
         guard caret == text.count, let last = s.last, last.isLetter else { suggestion = false; return }
         switch kind {
-        case .plain, .browserPage, .docsSafari, .safariPage: break
+        case .plain, .browserPage, .docsSafari, .safariPage, .chromiumPageUnknown, .chatCombo: break
         case .spotlight: suggestion = true
-        case .browser: selected = "gợiý"
+        case .browser, .chromiumBarUnknown: selected = "gợiý"
         }
     }
 
@@ -329,21 +391,25 @@ struct Field {
 /// Gõ một chuỗi phím qua engine và kế hoạch gửi, áp lên ô nhập giả. "<" = Backspace.
 func typeInto(
     _ kind: Field.Kind, _ keys: String, fix: Bool = true, overwrite: Bool = false, paced: Bool = true,
-    modes: UnsafeMutablePointer<Set<String>>? = nil
+    modes: UnsafeMutablePointer<Set<String>>? = nil, ideal: UnsafeMutablePointer<String>? = nil
 ) -> String {
     let engine = Engine()
     var field = Field(kind: kind)
-    defer { field.settle() }
+    // Màn hình "lý tưởng": áp thẳng kết quả của engine lên một chuỗi, không qua ứng dụng nào.
+    var want = ""
+    defer { ideal?.pointee = want }
     for ch in keys {
         field.settle()  // giữa hai phím của người dùng luôn có đủ thời gian
-        func original() { if ch == "<" { field.backspace() } else { field.insert(String(ch)) } }
+        func original() {
+            if ch == "<" { field.backspace(); if !want.isEmpty { want.removeLast() } } else { field.insert(String(ch)); want.append(ch) }
+        }
         var out: Output
         if ch == "<" {  // giống hệt nhánh .backspace trong KeyTap.keyDown
             var route = SendPlanner.BackspaceRoute.normal
             if fix, engine.isTracking {
                 route = SendPlanner.userBackspace(app: field.app, selection: field.axSelection, fixAutocomplete: true)
             }
-            if route == .suggestionOnly { original(); continue }
+            if route == .suggestionOnly { field.backspace(); continue }
             out = engine.backspace()
             if out.isPass, route == .planned { out = Output(backspaces: 1, text: "", passKey: false) }
         } else {
@@ -352,9 +418,12 @@ func typeInto(
         if out.isPass { original(); continue }
         let plan = SendPlanner.plan(
             backspaces: out.backspaces, text: out.text, passKey: out.passKey, app: field.app,
-            selection: out.backspaces > 0 && fix ? field.axSelection : nil, fixAutocomplete: fix, role: field.role, overwrite: overwrite,
+            selection: out.backspaces > 0 && fix ? field.sendSelection : nil, fixAutocomplete: fix, role: field.role, overwrite: overwrite,
             pacing: paced ? field.pacing : .none)
         modes?.pointee.insert(plan.mode)
+        want.removeLast(min(out.backspaces, want.count))
+        want += out.text
+        if out.passKey { if ch == "<" { if !want.isEmpty { want.removeLast() } } else { want.append(ch) } }
         for step in plan.steps {
             switch step {
             case .arrowLeft: field.left()
@@ -362,7 +431,7 @@ func typeInto(
             case .backspace(let n): for _ in 0..<n { field.backspace() }
             case .selectLeft(let n): for _ in 0..<n { field.selectLeft() }
             case .text(let t): if t == SendPlanner.emptyChar { field.selected = ""; field.text.insert(contentsOf: t, at: field.text.index(field.text.startIndex, offsetBy: field.caret)); field.caret += 1 } else { field.insert(t) }
-            case .original: original()
+            case .original: if ch == "<" { field.backspace() } else { field.insert(String(ch)) }
             case .pause: field.settle()
             }
         }
@@ -438,6 +507,35 @@ func typeInto(
     @Test(arguments: [("toio", "toi"), ("cos", "co"), ("Linj", "Lin"), ("suj", "su"), ("ans", "an")])
     func safariModelReproducesOriginalBug(keys: String, want: String) {
         #expect(typeInto(.safariPage, keys, paced: false) == want)
+    }
+
+    /// Gõ ngẫu nhiên (chữ Telex, dấu cách, xoá lùi) vào từng loại ô: màn hình phải đúng bằng điều engine quyết định.
+    @Test func randomTypingMatchesEngineEverywhere() {
+        let kinds: [(String, Field.Kind, Bool)] = [
+            ("plain", .plain, true), ("spotlightAbsorbed", .spotlight(leftAbsorbed: true), true),
+            ("spotlightMoves", .spotlight(leftAbsorbed: false), true), ("browser", .browser, true),
+            ("browserPage", .browserPage, true), ("docsSafari", .docsSafari, true), ("safariPage", .safariPage, true),
+            ("chromiumPageUnknown", .chromiumPageUnknown, true), ("chatCombo", .chatCombo, true),
+            // Không hỏi được vùng chọn thì không biết phím xoá của người dùng chỉ gạt gợi ý: chỉ thử không có phím xoá.
+            ("chromiumBarUnknown", .chromiumBarUnknown, false),
+        ]
+        let alphabet = Array("aaeeiioouuydtnnghcmbvlkpqrsssfffrrxxjjwwzz    <<<<.,1")
+        var seed: UInt64 = 20261215
+        func next() -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int(seed >> 33)
+        }
+        var failures: [String] = []
+        for _ in 0..<1000 {
+            let keys = String((0..<(4 + next() % 28)).map { _ in alphabet[next() % alphabet.count] })
+            for (name, kind, withBackspace) in kinds {
+                let k = withBackspace ? keys : keys.replacingOccurrences(of: "<", with: "")
+                var want = ""
+                let got = typeInto(kind, k, ideal: &want)
+                if got != want, failures.count < 12 { failures.append("\(name) \(showControl(k)): màn hình \(showControl(got)), engine \(showControl(want))") }
+            }
+        }
+        #expect(failures.isEmpty, "\(failures.joined(separator: "\n"))")
     }
 
     @Test func pacedScope() {
@@ -585,6 +683,20 @@ func typeInto(
     @Test func leavingTheFieldDropsTheCache() {
         for e in [FocusPolicy.Event.shortcut, .fieldExit, .appSwitch, .system] {
             #expect(FocusPolicy.action(after: e) == .drop)
+        }
+    }
+
+    /// Ứng dụng chat hay dời tiêu điểm vào ô nhập SAU phím đầu tiên: lần tra lúc đó thấy tiêu đề / nút (nhật ký
+    /// 2026-12-14: `role=AXHeading`, `AXGroup`, `AXPopUpButton` rồi `VERIFY LỆCH` giả). Vai trò không phải ô nhập thì tra lại.
+    @Test func nonTextRoleGetsASecondLook() {
+        for role in ["AXHeading", "AXGroup", "AXPopUpButton", "AXButton", "AXStaticText", "AXWindow"] {
+            #expect(FocusPolicy.needsSecondLook(role: role, confirmed: false, looksSoFar: 0))
+            #expect(!FocusPolicy.needsSecondLook(role: role, confirmed: true, looksSoFar: 0))  // tra lại vẫn là nó: tin
+            #expect(!FocusPolicy.needsSecondLook(role: role, confirmed: false, looksSoFar: FocusPolicy.maxSecondLooks))
+        }
+        // Ô nhập, vùng trang web, và ứng dụng không trả lời (`?`): không tra thêm.
+        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXWebArea", "?"] {
+            #expect(!FocusPolicy.needsSecondLook(role: role, confirmed: false, looksSoFar: 0))
         }
     }
 

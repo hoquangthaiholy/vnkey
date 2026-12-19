@@ -133,6 +133,17 @@ Hợp đồng giữa engine và app là `Output { backspaces, text, passKey }`. 
   là thứ tự phím. Ứng dụng khác có ô soạn là nội dung web mà lệch kiểu này thì thử thêm vào `pacedApps` trước.
 - Kiểu `paced` cũng ghi `VERIFY` (từ 2026-12-07, lúc hàng đợi cạn trong `KeyTap.drainPaced`); trước đó nó không có dòng
   kiểm chứng nào, nên 105 lần gửi `paced` ở Safari sáng 2026-12-07 không cho biết chữ ra đúng hay sai.
+- Soát lại đường gửi phím 2026-12-15. Nhật ký thật 14–15/12 (khoảng 29.000 phím): 2.090 `VERIFY khớp`, 4 `VERIFY LỆCH`,
+  cả 4 là GIẢ: ô đã nhớ là tiêu đề / nút (`role=AXHeading`, `AXGroup`, `AXPopUpButton`) vì ứng dụng chat dời tiêu điểm vào
+  ô nhập sau phím đầu tiên, nên phép đối chiếu đọc nhầm phần tử. Bản sửa: `FocusPolicy.needsSecondLook` +
+  `KeyTap.secondLookIfNeeded` tra lại ở luồng nền sau 0,15 giây (tối đa 2 lần mỗi lần tiêu điểm đổi; ra đúng phần tử cũ
+  thì tin). CHƯA kiểm chứng trên app thật: tìm `tra lại sau` trong nhật ký. Cùng ngày: `SendPlanner.isBrowser` nhận cả
+  bản Beta / Dev / Canary và trình duyệt cùng nhân (Cốc Cốc, Chromium, Zen, Orion, Safari Technology Preview…) cho kiểu
+  `emptyChar`; chưa gõ thử trên cái nào trong số đó. Ca `randomTypingMatchesEngineEverywhere` gõ 1.000 chuỗi ngẫu nhiên
+  vào 9 loại ô giả: khớp hết (mô hình là giả thuyết, không thay việc gõ thật). Phím ≥2 ms: 20 trên 29.000 (0,07%), 16
+  do hỏi vùng chọn ở ô một dòng (Safari tới 86 ms, cả phím xoá của người dùng). ĐÃ CÂN NHẮC, KHÔNG LÀM: hỏi trước vùng
+  chọn ở luồng nền; gợi ý hiện ra sau lần hỏi trước thì phím xoá đầu chỉ gạt gợi ý ("toôi"), đổi lỗi chữ lấy vài chục ms
+  hiếm gặp là không đáng.
 - Khi bật nhật ký, sau mỗi lần sửa chữ VNKey đọc lại ô nhập và ghi `VERIFY khớp` / `VERIFY LỆCH`. Tìm
   `VERIFY LỆCH` trước tiên khi người dùng báo chữ ra sai: nó chỉ đúng phím gây lệch.
 
