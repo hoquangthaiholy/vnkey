@@ -19,7 +19,11 @@ if [ "${VNKEY_UNIVERSAL:-}" = "1" ]; then
     swift build -c release --product VNKey --arch arm64 --arch x86_64
     BINARY=.build/apple/Products/Release/VNKey
 else
-    swift build -c release --product VNKey
+    if [ "${VNKEY_UI_TEST:-0}" = 1 ]; then
+        swift build -c release --product VNKey -Xswiftc -DVNKEY_UI_TEST
+    else
+        swift build -c release --product VNKey
+    fi
     BINARY=.build/release/VNKey
 fi
 

@@ -67,31 +67,13 @@ final class ClipboardSync {
         running = true
         let local = ClipboardStore.history.items, device = device
         queue.async {
-            let fm = FileManager.default
-            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            var remote: [ClipItem] = []
-            var files: [String: [URL]] = [:]
-            for url in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
-                let name = url.lastPathComponent
-                if name.hasPrefix("."), name.hasSuffix(".icloud") {  // tệp iCloud chưa tải về máy
-                    try? fm.startDownloadingUbiquitousItem(at: url)
-                    continue
-                }
-                guard url.pathExtension == "json", let data = try? Data(contentsOf: url),
-                    let item = ClipSync.decode(data, device: device)
-                else { continue }
-                remote.append(item)
-                files[item.id, default: []].append(url)
-            }
-            let known = (try? Data(contentsOf: ClipboardSync.knownURL)).flatMap { try? JSONDecoder().decode(Set<String>.self, from: $0) } ?? []
-            let plan = ClipSync.reconcile(local: local, remote: remote, known: known)
-            for item in plan.upload {
-                try? ClipSync.encode(item, device: device).write(to: folder.appendingPathComponent(item.id + ".json"), options: .atomic)
-            }
-            for id in plan.deleteRemote { files[id]?.forEach { try? fm.removeItem(at: $0) } }
-            if plan.known != known, let data = try? JSONEncoder().encode(plan.known) {
-                try? fm.createDirectory(at: ClipboardStore.dir, withIntermediateDirectories: true)
-                try? data.write(to: ClipboardSync.knownURL, options: .atomic)
+            let plan: ClipSync.Plan
+            do {
+                plan = try ClipSync.synchronize(local: local, folder: folder, knownURL: ClipboardSync.knownURL, device: device)
+            } catch {
+                Log.write("CLIP SYNC chưa hoàn tất, thử lại sau (\((error as NSError).code))")
+                DispatchQueue.main.async { self.running = false }
+                return
             }
             DispatchQueue.main.async {
                 self.running = false

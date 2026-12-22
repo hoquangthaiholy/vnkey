@@ -1,0 +1,41 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>VNKey-Latency</title>
+<style>body{font:15px system-ui;margin:24px;max-width:760px}textarea,[contenteditable]{font:18px system-ui;width:100%;min-height:110px;border:1px solid #888;border-radius:6px;padding:8px;box-sizing:border-box}li{display:inline-block;margin:1px;font-size:9px;color:#999}#goal{background:#eef;padding:10px;border-radius:6px;font:17px ui-monospace,monospace}</style></head>
+<body><div id="guide"></div><div id="root"></div><script>/*REACT*/</script><script>
+const kind = new URLSearchParams(location.search).get("kind") || "react";
+document.title = "VNKey-Latency " + kind;
+const log = [], now = () => performance.timeOrigin + performance.now();
+const push = (type, value, extra) => { const r = {t: now(), type, value, ...extra}; log.push(r); requestAnimationFrame(() => setTimeout(() => { r.paint = now(); }, 0)); };
+const send = () => { const body = JSON.stringify({kind, ua: navigator.userAgent, log});
+  if (window.webkit?.messageHandlers?.bench) window.webkit.messageHandlers.bench.postMessage(body);
+  else fetch("/log", {method: "POST", body}); };
+window.benchDump = send;
+const field = () => document.querySelector("textarea,[contenteditable]");
+const read = e => (e.value ?? e.innerText).replace(/\u00a0/g, " ").replace(/\n$/, "");
+document.addEventListener("keydown", e => log.push({t: now(), type: "keydown", key: e.key, code: e.code, rep: e.repeat}), true);
+document.addEventListener("input", e => push("input", read(e.target), {it: e.inputType}), true);
+const h = React.createElement;
+function Heavy({value}) {   // vẽ lại theo từng phím, như ô chat thật
+  return h("ul", null, Array.from({length: 400}, (_, i) => h("li", {key: i}, value.length + i)));
+}
+function Controlled() {
+  const [value, set] = React.useState("");
+  React.useLayoutEffect(() => { log.push({t: now(), type: "commit", value}); }, [value]);
+  return h("div", null, h("textarea", {id: "f", value, autoFocus: true, spellCheck: false, autoCorrect: "off", onChange: e => set(e.target.value)}),
+    kind === "react-heavy" ? h(Heavy, {value}) : null);
+}
+function Editable() {
+  const [n, set] = React.useState(0);
+  return h("div", null, h("div", {contentEditable: true, suppressContentEditableWarning: true, spellCheck: false, onInput: e => set(e.currentTarget.innerText.length)}), h("p", null, n));
+}
+if (kind === "html") { document.getElementById("root").innerHTML = '<textarea autofocus spellcheck="false"></textarea>'; }
+else ReactDOMClient.createRoot(document.getElementById("root")).render(h(kind === "editable" ? Editable : Controlled));
+setTimeout(() => field().focus(), 300);
+if (location.protocol === "http:") {
+  document.getElementById("guide").innerHTML = `<h3>Thử VNKey trong Safari (khoảng 2 phút)</h3>
+  <p>Gõ dòng này vào ô bên dưới <b>hai lần</b>, nhanh như bình thường, <b>đừng sửa</b> dù thấy chữ sai:</p>
+  <div id="goal">tiếng việt đường người quốc trường nghiêng hôm nay trời nắng đẹp quá</div>
+  <p>Rồi giữ phím xoá cho tới khi ô trống, và bấm <button id="done">Xong ô này</button> <span id="state"></span></p>`;
+  document.getElementById("done").onclick = async () => { await fetch("/log", {method: "POST", body: JSON.stringify({kind, ua: navigator.userAgent, log})});
+    document.getElementById("state").innerHTML = 'Đã ghi. Tiếp theo: mở <a href="https://docs.new" target="_blank">Google Docs trống</a> và <a href="https://sheets.new" target="_blank">Google Sheets trống</a>, gõ dòng trên hai lần (Sheets: vào hai ô), rồi gõ lần thứ ba và giữ phím xoá để xoá riêng lần đó. Để nguyên hai tab, nhắn lại là xong.'; };
+}
+</script></body></html>

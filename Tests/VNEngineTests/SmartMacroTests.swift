@@ -31,6 +31,14 @@ import Testing
     @Test(arguments: ["\\khongco ", "\\alpha \\n ", "C:\\homnay ", "a\\homnay ", "homnay ", "cty ", "\\ homnay "])
     func everythingElseIsLeftAlone(keys: String) { #expect(run(keys, engine: engine()) == keys) }
 
+    @Test(arguments: [
+        ("\\<cty ", "cty "), ("(\\<cty ", "(cty "), ("abc \\ct<<<cty ", "abc cty "),
+        ("abc \\ct<<cty ", "abc Công ty ABC "),
+    ])
+    func deletingPrefixCancelsExpansion(keys: String, want: String) {
+        #expect(run(keys, engine: engine()) == want)
+    }
+
     @Test func emptyTableTurnsItOff() {
         #expect(run("\\homnay ", engine: engine { $0.smartMacros = [:] }) == "\\homnay ")
     }

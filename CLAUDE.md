@@ -131,6 +131,16 @@ Hợp đồng giữa engine và app là `Output { backspaces, text, passKey }`. 
   "ww" lệch 5/5), cùng triệu chứng với trang web trong Safari. Bản sửa: thêm Outlook vào `SendPlanner.pacedApps`. Sau
   đó 4 lần gửi `paced`, 3 `VERIFY khớp`, 0 lệch, "ww" đúng 1/1: mẫu NHỎ, chưa coi là dứt. Chưa chứng minh nguyên nhân
   là thứ tự phím. Ứng dụng khác có ô soạn là nội dung web mà lệch kiểu này thì thử thêm vào `pacedApps` trước.
+- Thứ tự phím ở kiểu `paced` (2026-12-22). Tái hiện được bằng phím phát tự động trong thư nháp Outlook: "đường" ra "uường".
+  Chữ VNKey phát (`post`) đi vòng qua hệ thống nên phím gõ ngay sau vượt lên trước. Bản sửa: mỗi sự kiện của hàng đợi mang
+  số thứ tự, hàng đợi giữ phím người dùng tới khi tap thấy sự kiện CUỐI quay lại (`PacedQueue.acknowledge`), thay cho các
+  khoảng chờ cố định. Phím giữ lại phải dựng thành sự kiện MỚI (`KeyTap.remake`): bản sao `copy()` phát ra không qua tap lần
+  nữa. Xoá n ký tự liền một mạch rồi nghỉ MỘT lần (Safari 15 ms, Outlook 5 ms); ô đích chỉ được xem lại sau lần nghỉ đó.
+  Không hỏi được ô đích thì vẫn phát tiếp, không bỏ ngang. Bộ đo từng phím: `Audit/latency/` (`run.sh` = cửa sổ WKWebView với
+  React 19, `outlook.sh` = thư nháp trống, `server.mjs` = trang thử để NGƯỜI DÙNG gõ trong Safari). Cửa sổ WKWebView KHÔNG tái
+  hiện lỗi thứ tự của Safari (kiểu `plain` ở đó vẫn đúng), nên nó đo được độ trễ chứ không chứng minh được mức nghỉ nhỏ hơn
+  15 ms là an toàn trong Safari. Nhả phím xoá sát lần lặp cuối thì macOS bỏ lần lặp đó, kể cả khi VNKey cho phím đi thẳng.
+  Outlook tự sửa "tuw" thành "tow", "hoaf" thành "hoof" lúc gõ dấu cách (WebKit thì không): nghi AutoCorrect của Outlook.
 - Kiểu `paced` cũng ghi `VERIFY` (từ 2026-12-07, lúc hàng đợi cạn trong `KeyTap.drainPaced`); trước đó nó không có dòng
   kiểm chứng nào, nên 105 lần gửi `paced` ở Safari sáng 2026-12-07 không cho biết chữ ra đúng hay sai.
 - Soát lại đường gửi phím 2026-12-15. Nhật ký thật 14–15/12 (khoảng 29.000 phím): 2.090 `VERIFY khớp`, 4 `VERIFY LỆCH`,

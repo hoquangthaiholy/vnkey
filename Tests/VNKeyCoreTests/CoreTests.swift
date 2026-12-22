@@ -538,6 +538,12 @@ func typeInto(
         #expect(failures.isEmpty, "\(failures.joined(separator: "\n"))")
     }
 
+    @Test func pacedDelayByApp() {
+        #expect(SendPlanner.pacedPause(app: "com.apple.Safari") == 0.015)
+        #expect(SendPlanner.pacedPause(app: "com.apple.SafariTechnologyPreview") == 0.015)
+        #expect(SendPlanner.pacedPause(app: "com.microsoft.Outlook") == 0.005)
+    }
+
     @Test func pacedScope() {
         typealias P = SendPlanner.Pacing
         let docs = "https://docs.google.com/document/d/abc/edit"
@@ -941,5 +947,56 @@ func typeInto(
         #expect(s[0].body.contains("Engine mới") && !s[0].body.contains("1.0.2"))
         #expect(s[1].body.hasPrefix("### Thêm mới"))
         #expect(Changelog.sections(from: "không có gì").isEmpty)
+    }
+}
+
+@Suite struct PacedDelivery {
+    @Test func staleTimerCannotDrainNewField() {
+        var q = PacedQueue<String>()
+        let old = q.generation
+        q.append("old", down: 1)
+        #expect({ !q.resume(token: old, sameTarget: false) }())
+        #expect({ q.isEmpty }())
+        #expect({ !q.holdRelease("up", code: 1) }())
+        q.append("new")
+        #expect({ !q.resume(token: old, sameTarget: true) }())
+        #expect({ q.resume(token: q.generation, sameTarget: true) }())
+        #expect({ q.removeFirst() == "new" }())
+    }
+
+    /// Outlook 2026-12-22: chữ VNKey phát đi vòng nên phím gõ ngay sau vượt lên trước ("đư" ra "ưđ"). Đợt phát chỉ xong
+    /// khi tap đã thấy sự kiện CUỐI quay lại.
+    @Test func waitsForLastPostedEvent() {
+        var q = PacedQueue<String>()
+        #expect(!q.inFlight)
+        let a = q.stamp(), b = q.stamp()
+        #expect(q.inFlight)
+        #expect({ !q.acknowledge(a) }())
+        #expect(q.inFlight)
+        #expect({ q.acknowledge(b) }())
+        #expect(!q.inFlight)
+        #expect({ !q.acknowledge(b) }())  // tới lần nữa thì không báo xong hai lần
+        // Huỷ đợt cũ: sự kiện của nó về muộn không được báo xong cho đợt mới.
+        let old = q.stamp()
+        q.cancel()
+        #expect(!q.inFlight)
+        let new = q.stamp()
+        #expect({ !q.acknowledge(old) }())
+        #expect({ q.acknowledge(new) }())
+        _ = q.stamp()
+        q.giveUp()
+        #expect(!q.inFlight)
+    }
+
+    @Test func releaseFollowsQueuedPress() {
+        var q = PacedQueue<String>()
+        q.append("á")
+        q.append("down", down: 7)
+        #expect({ !q.holdRelease("other", code: 8) }())
+        #expect({ q.holdRelease("up", code: 7) }())
+        #expect({ !q.holdRelease("duplicate", code: 7) }())
+        #expect({ q.removeFirst() == "á" }())
+        #expect({ q.removeFirst() == "down" }())
+        #expect({ q.removeFirst() == "up" }())
     }
 }

@@ -367,6 +367,7 @@ public final class Engine {
     public func backspace(held: Bool = false) -> Output {
         capBlocked = true
         if comp.isEmpty {
+            prefixTyped = false  // đã xoá cả dấu mở gõ tắt, kể cả khi không có history
             retype = nil  // xoá lan sang chữ đứng trước: không còn là "xoá đúng một từ rồi gõ lại"
             abandoned = nil  // từ sắp được mở lại bên dưới (nếu có) mới là từ đang được sửa
             if !sepRun.isEmpty { sepRun.removeLast() }

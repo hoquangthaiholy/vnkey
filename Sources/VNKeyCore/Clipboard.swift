@@ -290,3 +290,47 @@ public enum ClipSync {
         return item
     }
 }
+
+extension ClipSync {
+    /// Chỉ công bố kế hoạch khi đã đọc đủ và ghi thành công. Không suy ra xóa từ lỗi I/O.
+    public static func synchronize(local: [ClipItem], folder: URL, knownURL: URL, device: String) throws -> Plan {
+        let fm = FileManager.default
+        let urls = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        var remote: [ClipItem] = []
+        var files: [String: [URL]] = [:]
+        var pending = false
+        for url in urls {
+            let name = url.lastPathComponent
+            if name.hasPrefix("."), name.hasSuffix(".icloud") {
+                try? fm.startDownloadingUbiquitousItem(at: url)
+                pending = true
+                continue
+            }
+            guard url.pathExtension == "json" else { continue }
+            guard let item = decode(try Data(contentsOf: url), device: device) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            remote.append(item)
+            files[item.id, default: []].append(url)
+        }
+        guard !pending else { throw CocoaError(.fileReadUnknown) }
+        let known: Set<String>
+        do {
+            known = try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: knownURL))
+        } catch CocoaError.fileReadNoSuchFile { known = [] }
+        let plan = reconcile(local: local, remote: remote, known: known)
+        for item in plan.upload {
+            let data = encode(item, device: device)
+            guard !data.isEmpty else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: folder.appendingPathComponent(item.id + ".json"), options: .atomic)
+        }
+        for id in plan.deleteRemote {
+            for url in files[id] ?? [] { try fm.removeItem(at: url) }
+        }
+        if plan.known != known {
+            try fm.createDirectory(at: knownURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(plan.known).write(to: knownURL, options: .atomic)
+        }
+        return plan
+    }
+}

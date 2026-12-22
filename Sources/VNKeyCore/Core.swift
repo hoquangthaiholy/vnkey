@@ -179,10 +179,20 @@ public enum SendPlanner {
     }
     /// Outlook (thêm 2026-12-07): ô soạn thư là nội dung web; chữ không đổi sau lần sửa ở 9/28 lần gửi kiểu `plain`
     /// ("ww" vẫn là "ư"), cùng triệu chứng với trang web trong Safari. CHƯA kiểm chứng kiểu `paced` chữa được ở Outlook.
-    public static let pacedApps: Set<String> = ["com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.microsoft.Outlook"]
+    public static let pacedApps: Set<String> = safariApps.union(["com.microsoft.Outlook"])
+    #if VNKEY_UI_TEST
+    /// Bản thử: cửa sổ WebKit của `Audit/latency/bench.swift` được đối xử như Safari.
+    public static let safariApps: Set<String> = ["com.apple.Safari", "com.apple.SafariTechnologyPreview", "local.vnkey.bench"]
+    #else
+    public static let safariApps: Set<String> = ["com.apple.Safari", "com.apple.SafariTechnologyPreview"]
+    #endif
     public static let perCharacterHosts: Set<String> = ["docs.google.com"]
-    /// Khoảng nghỉ sau phím xoá lùi ở kiểu `paced` (giây): gấp đôi mức 15 ms đã đo là đủ.
-    public static let pacedPause = 0.03
+    /// Khoảng nghỉ (giây) giữa phím xoá và chữ ở kiểu `paced`. Outlook: đo 2026-12-22 trong thư nháp, 0 / 5 / 10 / 30 ms
+    /// đều ra đúng khi hàng đợi chờ sự kiện cuối quay lại (`PacedQueue.acknowledge`); lấy 5. Safari: 15 ms là mức nhỏ nhất
+    /// từng thấy đúng trên Google Docs (5 ms thì sai, 2026-11-30); trang khác chưa đo riêng nên giữ chung.
+    public static func pacedPause(app: String) -> TimeInterval {
+        safariApps.contains(app) ? 0.015 : 0.005
+    }
 
     /// - Parameters:
     ///   - url: địa chỉ trang đang mở trong cửa sổ có ô nhận phím, nil nếu không hỏi được.
@@ -226,6 +236,8 @@ public enum SendPlanner {
             // trước phím xoá), rồi mới phát chữ. Có vùng bôi chọn (gợi ý tự điền): phím xoá đầu tiên chỉ xoá gợi ý.
             var n = backspaces
             if n > 0, fixAutocomplete, let sel = selection, sel > 0 { n += 1 }
+            // Xoá liền một mạch rồi nghỉ MỘT lần: nghỉ sau từng phím xoá thì chữ phải sửa 3 ký tự chờ gấp ba (đo
+            // 2026-12-22). `KeyTap` xem lại ô đích sau lần nghỉ, trước khi phát chữ.
             if n > 0 { steps += [.backspace(n), .pause] }
             if pacing == .perCharacter {
                 steps += text.map { .text(String($0)) }
@@ -514,4 +526,61 @@ public struct HeldKeys {
     }
 
     public var carrier: Int { carrier() }
+}
+
+/// Hàng đợi theo ô nhập. Mỗi lần hủy vô hiệu hóa cả callback đã hẹn của đợt cũ.
+///
+/// Sự kiện VNKey phát từ hàng đợi đi vòng qua hệ thống rồi mới tới ứng dụng, còn phím của người dùng đi thẳng qua tap:
+/// phím gõ ngay sau có thể VƯỢT chữ vừa phát ("đ" + "ư" ra "ưđ", đo ở Outlook 2026-12-22). Vì vậy mỗi sự kiện mang một
+/// số thứ tự (`stamp`); hàng đợi chỉ coi là xong khi tap đã thấy sự kiện cuối cùng quay lại (`acknowledge`).
+public struct PacedQueue<Item> {
+    public init() {}
+    private var items: [Item] = []
+    private var pendingKeys = Set<Int>()
+    private var posted: Int64 = 0
+    private var seen: Int64 = 0
+    public private(set) var generation = 0
+    public var isEmpty: Bool { items.isEmpty }
+    public var lastPosted: Int64 { posted }
+    /// Còn sự kiện đã phát mà tap chưa thấy quay lại.
+    public var inFlight: Bool { seen < posted }
+
+    public mutating func append(_ item: Item, down: Int? = nil) {
+        items.append(item)
+        if let down { pendingKeys.insert(down) }
+    }
+
+    public mutating func holdRelease(_ item: Item, code: Int) -> Bool {
+        guard pendingKeys.remove(code) != nil else { return false }
+        items.append(item)
+        return true
+    }
+
+    public mutating func removeFirst() -> Item { items.removeFirst() }
+
+    /// Số thứ tự cho sự kiện sắp phát.
+    public mutating func stamp() -> Int64 { posted += 1; return posted }
+
+    /// Tap vừa thấy sự kiện mang số này. Trả về true nếu đó là sự kiện cuối cùng đang chờ.
+    public mutating func acknowledge(_ number: Int64) -> Bool {
+        guard inFlight, number <= posted else { return false }
+        seen = max(seen, number)
+        return !inFlight
+    }
+
+    /// Đợi quá lâu mà không thấy (tap vừa bị tắt…): thôi chờ, không giữ phím của người dùng mãi.
+    public mutating func giveUp() { seen = posted }
+
+    public mutating func cancel() {
+        generation += 1
+        items.removeAll()
+        pendingKeys.removeAll()
+        giveUp()
+    }
+
+    public mutating func resume(token: Int, sameTarget: Bool) -> Bool {
+        guard token == generation else { return false }
+        if !sameTarget { cancel() }
+        return sameTarget
+    }
 }

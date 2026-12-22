@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>VNKey-Speed-73 React</title>
+<div id="root"></div>
+<script src="react.production.min.js"></script>
+<script src="react-dom.production.min.js"></script>
+<script>
+function Editor() {
+  const [value, setValue] = React.useState("");
+  return React.createElement("section", null,
+    React.createElement("textarea", {rows:8, cols:70, autoFocus:true, value,
+      onChange:event => setValue(event.target.value)}),
+    React.createElement("output", null, value));
+}
+ReactDOM.render(React.createElement(Editor), document.getElementById("root"));
+</script>

@@ -1,4 +1,5 @@
 import AppKit
+import VNEngine
 
 /// Công cụ chẩn đoán (`VNKey --ax-probe <tệp> [--wait giây]`): xem ô đang nhận phím của ứng dụng ở trước trả lời
 /// những câu hỏi Trợ năng nào, để biết cách hỏi khung chữ ở trang web và ứng dụng Electron. Mở bằng
@@ -400,3 +401,262 @@ enum AXProbe {
         return out
     }
 }
+
+#if VNKEY_UI_TEST
+extension AXProbe {
+    /// Chỉ chạy ở bản kiểm thử, trên tài liệu trống có tiêu đề riêng. Không ghi nội dung ô.
+    static func typingSmoke() -> String {
+        guard AXIsProcessTrusted() else { return "AX unavailable" }
+        let apps = ["com.apple.TextEdit", "com.coteditor.CotEditor", "com.apple.Safari", "com.google.Chrome"]
+        guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier, apps.contains(id)
+        else { return "wrong app" }
+        let process = AXUIElementCreateApplication(app.processIdentifier)
+        func target() -> AXUIElement? {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
+                let window = element(copy(process, kAXFocusedWindowAttribute)),
+                let title = copy(window, kAXTitleAttribute) as? String, title.contains("VNKey-Smoke-72"),
+                let field = focused().0, copy(field, kAXRoleAttribute) as? String == "AXTextArea"
+            else { return nil }
+            return field
+        }
+        guard let field = target() else {
+            let titleOK = element(copy(process, kAXFocusedWindowAttribute)).flatMap { copy($0, kAXTitleAttribute) as? String }?.contains("VNKey-Smoke-72") == true
+            let role = focused().0.flatMap { copy($0, kAXRoleAttribute) as? String } ?? "?"
+            return id + " titleMatch=\(titleOK) role=\(role)"
+        }
+        guard copy(field, kAXValueAttribute) as? String == "" else { return id + " not empty" }
+        let codes: [Character: CGKeyCode] = ["a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"x":7,"c":8,"v":9,"b":11,
+            "w":13,"e":14,"y":16,"t":17,"o":31,"u":32,"i":34,"j":38,"n":45," ":49,"<":51,"\\":42]
+        let source = CGEventSource(stateID: .hidSystemState)
+        var expected = "", results = [id]
+        for (keys, want) in [("xin chaof ", "xin chào "), ("tieengs vieetj ", "tiếng việt "),
+                             ("dduwowngf ", "đường "), ("abc \\<ngay ", "abc ngay "), ("tooi <s ", "tối ")] {
+            for ch in keys {
+                guard let code = codes[ch], let current = target(), CFEqual(field, current) else {
+                    return results.joined(separator: " ") + " stopped"
+                }
+                for down in [true, false] {
+                    let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+                    if ch != "<" { event?.keyboardSetUnicodeString(stringLength: 1, unicodeString: Array(String(ch).utf16)) }
+                    event?.post(tap: .cghidEventTap)
+                }
+                Thread.sleep(forTimeInterval: 0.085)
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+            expected += want
+            let value = copy(field, kAXValueAttribute) as? String ?? ""
+            results.append(value == expected ? "ok" : (value.hasSuffix(want) ? "suffix-ok" : "fail-\(value.count)"))
+        }
+        return results.joined(separator: " ")
+    }
+}
+
+/// Đo trên trang cục bộ. Không ghi nội dung người dùng. Dừng ngay khi mất ô thử.
+extension AXProbe {
+    static func speedTest() -> String {
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier,
+            ["com.apple.Safari", "com.google.Chrome"].contains(id)
+        else { return "no target" }
+        let process = AXUIElementCreateApplication(app.processIdentifier)
+        guard let window = element(copy(process, kAXFocusedWindowAttribute)),
+            let title = copy(window, kAXTitleAttribute) as? String,
+            let field = focused().0 else { return "no field" }
+        let role = copy(field, kAXRoleAttribute) as? String ?? "?"
+        let docs = title.contains("Untitled document - Google Docs")
+        let sheet = title.contains("Untitled spreadsheet - Google Sheets")
+        let online = docs || sheet
+        let label = copy(field,kAXDescriptionAttribute) as? String ?? ""
+        guard role == "AXTextArea", title.contains("VNKey-Speed-73") || (online && id == "com.google.Chrome") else {return "role=" + role}
+        func read() -> String? {
+            guard let raw = copy(field, kAXValueAttribute) as? String else { return nil }
+            let text = raw.trimmingCharacters(in: CharacterSet.newlines.union(CharacterSet(charactersIn:"\u{feff}\u{200b}"))).replacingOccurrences(of:"\u{a0}",with:" ")
+            if docs, let initial = text.first { return initial.lowercased() + text.dropFirst() }
+            return text
+        }
+        guard read() == "" else {return "not empty len=\(read()?.count ?? -1)"}
+        let stress = CommandLine.arguments.contains("--stress-repeat")
+        func active() -> Bool {
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
+                && element(copy(process, kAXFocusedWindowAttribute)).map { CFEqual(window, $0) } == true
+                && copy(window, kAXTitleAttribute) as? String == title
+                && focused().0.map { CFEqual(field, $0) } == true
+        }
+        let codes: [Character: CGKeyCode] = ["a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,"b":11,
+            "q":12,"w":13,"e":14,"r":15,"y":16,"t":17,"o":31,"u":32,"i":34,"p":35,"l":37,"j":38,"k":40,"n":45,"m":46," ":49,"<":51]
+        let source = CGEventSource(stateID: .hidSystemState)
+        var lines = [id, "docs=\(docs) sheet=\(sheet) label=\(label == "Document content")"]
+        func now() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+        func send(_ keys: String, _ want: String, _ delay: Double, _ name: String) -> Bool {
+            var start = 0.0, last = 0.0
+            func press(_ code: CGKeyCode, _ ch: Character, _ down: Bool, _ repeated: Bool) {
+                let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+                if ch != "<" { e?.keyboardSetUnicodeString(stringLength: 1, unicodeString: Array(String(ch).utf16)) }
+                e?.setIntegerValueField(.keyboardEventAutorepeat, value: repeated ? 1 : 0)
+                e?.post(tap: .cghidEventTap)
+            }
+            var held = false
+            defer { if held { press(51, "<", false, false) } }
+            for (index, ch) in keys.enumerated() {
+                if index == 1 && name == "hold" { Thread.sleep(forTimeInterval: 0.25) }
+                if index > 0 { Thread.sleep(forTimeInterval: max(0, last + delay - now()) / 1000) }
+                guard let code = codes[ch], active() else {
+                    lines.append("focus changed at \(index)")
+                    return false
+                }
+                last = now()
+                if index == 0 { start = last }
+                press(code, ch, true, held)
+                held = ch == "<" && name == "hold"
+                if !held { press(code, ch, false, false) }
+            }
+            var value = read()
+            while value != want && now() - last < (held ? 200 : 1200) {
+                Thread.sleep(forTimeInterval: 0.002)
+                value = read()
+            }
+            let lag = now() - last
+            if held { press(51, "<", false, false); held = false }
+            Thread.sleep(forTimeInterval: 0.12)
+            let correct = value == want && read() == want
+            if !correct {lines.append("prefix=\(zip(value ?? "",want).prefix{$0 == $1}.count) stable=\(read()==value)")}
+            let gap = (last-start)/Double(max(1,keys.count-1))
+            lines.append(String(format:"%@ %d gap=%.1f lag=%.1f %@", name, keys.count, gap, lag, correct ? "ok" : "fail length=\(value?.count ?? -1)"))
+            return correct
+        }
+        // Mẫu ASCII cho phép so sánh khi chạy và khi tắt hẳn tap, không cần đổi cấu hình.
+        if CommandLine.arguments.contains("--repeat-only") {
+            let text = String(repeating: "ban ", count: 8)
+            if send(text, text, 16, "ascii") {
+                _ = send(String(repeating: "<", count: text.count), "", stress ? 10 : 34, "hold")
+            }
+            return lines.joined(separator: "\n")
+        }
+        for delay in [30.0, 12.0] {
+            for (name, keys, want) in [
+                ("tone","xin chaof","xin chào"),
+                ("fast","tieengs vieetj dduwowngf","tiếng việt đường"),
+                ("mixed","email xin chaof hello vieetj nam","email xin chào hello việt nam")
+            ] {
+                let hold = delay < 20
+                let repeatDelay: Double = hold ? (stress ? 12 : 34) : 18
+                let kind = hold ? "hold" : "erase"
+                guard send(keys, want, delay, name) else { return lines.joined(separator: "\n") }
+                let keep = online ? 3 : 0
+                guard send(String(repeating: "<", count: want.count - keep), String(want.prefix(keep)), repeatDelay, kind) else {
+                    return lines.joined(separator: "\n")
+                }
+                if keep > 0 && !send(String(repeating:"<", count:keep), "", 18, "clear") {
+                    return lines.joined(separator:"\n")
+                }
+            }
+        }
+        return lines.joined(separator:"\n")
+    }
+}
+
+/// Đo độ trễ từng phím: `VNKey --latency <tệp json> --target <bundle id> [--sample]`. Phát phím vào ứng dụng đích khi nó
+/// đang ở trước, ghi thời điểm từng phím và chữ engine mong đợi sau phím đó. Trang thử ghi phần còn lại; Audit/latency/
+/// analyze.py ghép hai bên. `--sample`: đọc chữ của ô qua Trợ năng mỗi 3 ms (nơi không có trang thử: Outlook).
+/// CHỈ nhận cửa sổ WebKit của bộ đo và Outlook; dừng ngay khi ứng dụng đích không còn ở trước hoặc màn hình khoá.
+extension AXProbe {
+    static func latency() -> String {
+        func arg(_ f: String) -> String? {
+            CommandLine.arguments.firstIndex(of: f).flatMap { $0 + 1 < CommandLine.arguments.count ? CommandLine.arguments[$0 + 1] : nil }
+        }
+        guard let target = arg("--target"), ["local.vnkey.bench", "com.microsoft.Outlook"].contains(target), AXIsProcessTrusted() else { return "{\"note\":\"từ chối\"}" }
+        func locked() -> Bool { ((CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool) ?? false }
+        let sampling = CommandLine.arguments.contains("--sample")
+        let window = element(NSWorkspace.shared.frontmostApplication.flatMap { copy(AXUIElementCreateApplication($0.processIdentifier), kAXFocusedWindowAttribute) })
+        let title = window.flatMap { copy($0, kAXTitleAttribute) as? String } ?? ""
+        let field = focused().0
+        func ready() -> Bool {
+            guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == target, !locked(), title.contains("VNKey-Latency") else { return false }
+            return true
+        }
+        // Chỉ phần chữ TRƯỚC con trỏ: thư nháp có sẵn chữ ký và chữ mờ ở sau.
+        func text() -> String? {
+            guard let field, let caret = range(copy(field, kAXSelectedTextRangeAttribute)) else { return nil }
+            guard caret.location > 0 else { return "" }
+            return (ask(field, kAXStringForRangeParameterizedAttribute, value(CFRange(location: 0, length: caret.location))) as? String)?
+                .replacingOccurrences(of: "\u{a0}", with: " ").replacingOccurrences(of: "\u{200b}", with: "").replacingOccurrences(of: "\n", with: "")
+        }
+        guard ready() else { return "{\"note\":\"cửa sổ thử không ở trước\"}" }
+        let role = field.flatMap { copy($0, kAXRoleAttribute) as? String } ?? "?"
+let leftover = (text() ?? "").count
+        if sampling, leftover > 3 { return "{\"note\":\"ô thử không trống\"}" }
+        let codes: [Character: CGKeyCode] = ["a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,"b":11,"q":12,"w":13,"e":14,"r":15,
+            "y":16,"t":17,"o":31,"u":32,"i":34,"p":35,"l":37,"j":38,"k":40,"n":45,"m":46," ":49,"<":51]
+        let source = CGEventSource(stateID: .hidSystemState)
+        func now() -> Double { Date().timeIntervalSince1970 * 1000 }
+        var keys: [[String: Any]] = [], samples: [[String: Any]] = []
+        nonisolated(unsafe) var stop = false
+        let lock = NSLock()
+        let done = DispatchSemaphore(value: 0)
+        if sampling {
+            DispatchQueue.global(qos: .userInitiated).async {
+                var last: String?
+                while true {
+                    lock.lock(); let s = stop; lock.unlock()
+                    if s { break }
+                    let v = text(), t = now()
+                    if v != last { samples.append(["t": t, "type": "input", "value": v ?? ""]); last = v }
+                    Thread.sleep(forTimeInterval: 0.003)
+                }
+                done.signal()
+            }
+        }
+        var note = "xong"
+        func post(_ code: CGKeyCode, _ ch: Character, _ down: Bool, _ rep: Bool) {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+            if ch != "<" { e?.keyboardSetUnicodeString(stringLength: 1, unicodeString: Array(String(ch).utf16)) }
+            e?.setIntegerValueField(.keyboardEventAutorepeat, value: rep ? 1 : 0)
+            e?.post(tap: .cghidEventTap)
+        }
+        // Vài chữ sót của lượt đo bị ngắt giữa chừng.
+        for _ in 0..<(sampling ? leftover : 0) where ready() { post(51, "<", true, false); post(51, "<", false, false); Thread.sleep(forTimeInterval: 0.05) }
+        let line = "tieengs vieetj dduwowngf nguwowif quoocs hello truwowngf email nam nghieeng "
+        // Sửa giữa chừng: gõ, xoá vài chữ, gõ lại.
+        let edit = "nguwowif<<<uwowif tooi<<ooi quoocs<<oocs xin chaof<<<haof "
+        // Gõ dư phím dấu để lấy lại chữ gốc ("tuww" ra "tuw"): lỗi "ww" ở Outlook 2026-12-07.
+        let undo = "tuww tooo hoaff nguwowww "
+        let count = arg("--rounds").flatMap(Int.init) ?? 2
+        outer: for round in 0..<count {
+            for (name, body, gap) in [("gõ 60ms", line, 60.0), ("gõ 30ms", line, 30), ("gõ 15ms", line, 15), ("sửa 60ms", edit, 60), ("sửa 30ms", edit, 30), ("huỷ dấu 40ms", undo, 40)] {
+                let engine = Engine()
+                engine.config.standaloneW = false
+                var screen = ""
+                func run(_ name: String, _ chars: [Character], _ gap: Double, hold: Bool) -> Bool {
+                    var next = ProcessInfo.processInfo.systemUptime
+                    for (i, ch) in chars.enumerated() {
+                        guard ready() else { note = "dừng: cửa sổ thử không còn ở trước"; return false }
+                        let out = ch == "<" ? engine.backspace(held: hold && i > 0) : engine.type(ch)
+                        screen.removeLast(min(out.backspaces, screen.count))
+                        screen += out.text
+                        if out.passKey { if ch == "<" { if !screen.isEmpty { screen.removeLast() } } else { screen.append(ch) } }
+                        let wait = next - ProcessInfo.processInfo.systemUptime
+                        if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+                        next = max(next, ProcessInfo.processInfo.systemUptime - 0.002) + (hold && i == 0 ? 250 : gap) / 1000
+                        keys.append(["t": now(), "ch": String(ch), "want": screen, "run": "\(name)#\(round)", "fix": out.backspaces])
+                        post(codes[ch]!, ch, true, hold && i > 0)
+                        if !hold { post(codes[ch]!, ch, false, false) }
+                    }
+                    // Nhả phím dính sát lần lặp cuối thì macOS bỏ lần lặp đó (đo 2026-12-22, cả khi VNKey cho đi thẳng).
+                    if hold { Thread.sleep(forTimeInterval: 0.025); post(51, "<", false, false) }
+                    Thread.sleep(forTimeInterval: 0.6)
+                    return true
+                }
+                guard run(name, Array(body), gap, hold: false) else { break outer }
+                let fast = gap < 60
+                guard run(fast ? "giữ xoá 34ms" : "bấm xoá 25ms", Array(repeating: "<", count: screen.count), fast ? 34 : 25, hold: fast) else { break outer }
+                // Đợt trước lỡ thừa chữ thì dọn cho đợt sau, không tính vào số đo.
+                for _ in 0..<12 { guard ready() else { break }; post(51, "<", true, false); post(51, "<", false, false); Thread.sleep(forTimeInterval: 0.03) }
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+        }
+        lock.lock(); stop = true; lock.unlock()
+        if sampling { done.wait() }
+        let data = try? JSONSerialization.data(withJSONObject: ["note": note, "role": role, "keys": keys, "samples": samples])
+        return data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+}
+#endif

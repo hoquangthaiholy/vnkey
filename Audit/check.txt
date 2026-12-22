@@ -1,0 +1,44 @@
+Soát lỗi theo từ (`Proofreader.check`), 1461 câu
+
+Loại câu         câu   từ sai  gạch được  đề nghị 1  trong 3  gạch nhầm/1000 từ đúng   câu đúng không bị gạch
+da-chinh         20    36       30.6%      30.6%      30.6%    0.0 (0)                 100.0% của 2
+dung             60    0          -          -          -      0.0 (0)                 100.0% của 60
+khong-dau        120   868       0.0%       0.0%       0.0%    0.0 (0)                 -
+lan-am           80    80       27.5%      27.5%      27.5%    0.0 (0)                 -
+ngoai-bang       60    60       93.3%      90.0%      91.7%    0.0 (0)                 -
+sai-thanh        40    40       20.0%      20.0%      20.0%    0.0 (0)                 -
+tay-chinh-ta     303   305      56.4%      53.8%      55.7%    0.0 (0)                 -
+tay-dung         203   0          -          -          -      3.5 (5)                  97.5% của 203
+tay-go-loi       150   149      53.0%      51.7%      53.0%    0.0 (0)                 -
+tay-khong-dau    197   1204      0.2%       0.0%       0.0%    0.0 (0)                 -
+thieu-dau        100   158       7.6%       7.6%       7.6%    0.0 (0)                 -
+xen-anh          128   291       5.5%       5.5%       5.5%    0.0 (0)                 100.0% của 42
+TỔNG             1461  3191     11.8%      11.4%      11.7%    0.7 (5)                  98.4% của 307
+
+Theo loại từ sai ("đề nghị 1" và "trong 3" tính trên TẤT CẢ từ sai của loại đó):
+Loại                 từ sai  gạch được  đề nghị 1  trong 3
+viết không dấu       2544      0.8%       0.7%       0.7%
+chữ không có thật    129      93.0%      92.2%      93.0%
+trùng từ có thật     518      45.9%      43.8%      45.4%
+
+Theo loại nét gạch: gạch trúng từ sai / gạch nhầm từ đúng
+  spelling       237 / 3   ( 98.8% trúng)
+  missingMark    81 / 1   ( 98.8% trúng)
+  wrongTone      37 / 1   ( 97.4% trúng)
+  swappedKeys    11 / 0   (100.0% trúng)
+  doubledKey     11 / 0   (100.0% trúng)
+  phrase         1 / 0   (100.0% trúng)
+
+Trong 383 từ bị gạch,  98.7% là từ sai thật.
+Thời gian mỗi câu: trung vị 0.34 ms, p95 0.92 ms.
+
+Từ đúng bị gạch nhầm (5 dạng, 5 lần):
+  1× gỏi → gọi [wrongTone]
+  1× sắt → sắc [spelling]
+
+Chữ không có thật bị bỏ sót (9 dạng, 9 lần):
+  1× dau (đúng: rau)
+  1× hêts (đúng: hết)
+
+Chữ không có thật được gạch nhưng đề nghị đầu sai (1 dạng, 1 lần):
+  1× thuơng → thường (đúng: thương)

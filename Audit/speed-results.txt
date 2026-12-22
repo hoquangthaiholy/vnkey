@@ -1,0 +1,202 @@
+Safari original
+com.apple.Safari
+tone 9 gap=33.8 lag=81.0 ok
+erase 8 gap=31.4 lag=24.6 ok
+fast 24 gap=33.0 lag=110.4 ok
+erase 16 gap=33.0 lag=20.6 ok
+mixed 32 gap=32.6 lag=13.7 ok
+erase 29 gap=32.8 lag=23.9 ok
+tone 9 gap=13.7 lag=78.7 ok
+prefix=0 leftoverX=true
+hold 8 gap=13.6 lag=1202.8 fail length=1
+
+Safari before ordering fix
+com.apple.Safari
+tone 9 gap=32.8 lag=52.0 ok
+erase 8 gap=20.0 lag=25.1 ok
+prefix=8 leftoverX=false
+fast 24 gap=32.7 lag=1200.2 fail length=16
+
+Safari React before ordering fix
+com.apple.Safari
+tone 9 gap=33.5 lag=52.0 ok
+erase 8 gap=19.8 lag=35.2 ok
+fast 24 gap=32.9 lag=70.6 ok
+erase 16 gap=19.6 lag=24.9 ok
+mixed 32 gap=32.8 lag=25.2 ok
+erase 29 gap=19.8 lag=20.2 ok
+tone 9 gap=13.8 lag=51.8 ok
+hold 8 gap=69.3 lag=13.5 ok
+fast 24 gap=13.4 lag=79.9 ok
+hold 16 gap=52.0 lag=6.0 ok
+prefix=25 leftoverX=false
+mixed 32 gap=13.3 lag=1202.1 fail length=29
+
+Safari HTML final
+com.apple.Safari
+tone 9 gap=37.0 lag=40.0 ok
+erase 8 gap=23.8 lag=30.8 ok
+fast 24 gap=35.2 lag=85.9 ok
+erase 16 gap=25.7 lag=17.9 ok
+mixed 32 gap=34.1 lag=21.3 ok
+erase 29 gap=24.3 lag=13.5 ok
+tone 9 gap=16.5 lag=53.4 ok
+hold 8 gap=69.5 lag=10.9 ok
+fast 24 gap=16.5 lag=74.6 ok
+hold 16 gap=52.6 lag=11.7 ok
+mixed 32 gap=17.3 lag=26.9 ok
+hold 29 gap=47.3 lag=16.3 ok
+
+Safari React final
+com.apple.Safari
+tone 9 gap=34.8 lag=41.3 ok
+erase 8 gap=24.5 lag=27.5 ok
+fast 24 gap=35.8 lag=70.8 ok
+erase 16 gap=26.6 lag=19.0 ok
+mixed 32 gap=35.0 lag=11.1 ok
+erase 29 gap=24.3 lag=14.4 ok
+tone 9 gap=16.6 lag=55.1 ok
+hold 8 gap=68.6 lag=5.8 ok
+fast 24 gap=17.6 lag=74.3 ok
+hold 16 gap=54.3 lag=8.3 ok
+mixed 32 gap=16.9 lag=28.6 ok
+hold 29 gap=46.3 lag=5.7 ok
+
+Word
+com.microsoft.Word
+tone 9 gap=33.2 lag=23.7 ok
+erase 8 gap=23.8 lag=30.1 ok
+fast 24 gap=32.7 lag=49.1 ok
+erase 16 gap=20.3 lag=10.6 ok
+mixed 32 gap=32.3 lag=19.6 ok
+erase 29 gap=19.9 lag=28.1 ok
+tone 9 gap=14.6 lag=21.0 ok
+hold 8 gap=68.1 lag=15.5 ok
+fast 24 gap=13.8 lag=45.0 ok
+hold 16 gap=51.2 lag=13.8 ok
+mixed 32 gap=14.4 lag=16.3 ok
+hold 29 gap=44.6 lag=14.4 ok
+
+Gemini
+com.google.Chrome
+tone 9 gap=32.4 lag=37.3 ok
+erase 8 gap=19.0 lag=35.5 ok
+fast 24 gap=32.9 lag=48.1 ok
+erase 16 gap=20.3 lag=23.6 ok
+mixed 32 gap=32.9 lag=18.6 ok
+erase 29 gap=20.6 lag=32.4 ok
+tone 9 gap=13.8 lag=44.1 ok
+hold 8 gap=67.6 lag=14.3 ok
+fast 24 gap=13.5 lag=37.8 ok
+hold 16 gap=51.1 lag=13.8 ok
+mixed 32 gap=13.6 lag=17.7 ok
+hold 29 gap=44.9 lag=13.7 ok
+
+Chrome HTML
+com.google.Chrome
+tone 9 gap=33.2 lag=21.8 ok
+erase 8 gap=20.8 lag=26.5 ok
+fast 24 gap=33.2 lag=30.4 ok
+erase 16 gap=20.4 lag=16.3 ok
+mixed 32 gap=33.2 lag=19.1 ok
+erase 29 gap=19.6 lag=25.4 ok
+tone 9 gap=13.2 lag=21.5 ok
+hold 8 gap=67.3 lag=6.1 ok
+fast 24 gap=13.5 lag=26.7 ok
+hold 16 gap=51.9 lag=7.1 ok
+mixed 32 gap=13.5 lag=14.5 ok
+hold 29 gap=44.6 lag=14.8 ok
+
+Chrome React
+com.google.Chrome
+tone 9 gap=33.6 lag=14.2 ok
+erase 8 gap=21.0 lag=13.4 ok
+fast 24 gap=33.0 lag=11.4 ok
+erase 16 gap=21.0 lag=25.5 ok
+mixed 32 gap=33.0 lag=16.7 ok
+erase 29 gap=20.7 lag=13.7 ok
+tone 9 gap=14.0 lag=14.0 ok
+hold 8 gap=68.5 lag=15.8 ok
+fast 24 gap=13.9 lag=20.6 ok
+hold 16 gap=51.1 lag=7.9 ok
+mixed 32 gap=13.8 lag=18.9 ok
+hold 29 gap=44.6 lag=6.8 ok
+
+Zalo search stress
+com.vng.zalo
+tone 9 gap=33.6 lag=18.4 ok
+erase 8 gap=32.2 lag=37.1 ok
+fast 24 gap=33.1 lag=29.1 ok
+erase 16 gap=32.6 lag=39.8 ok
+mixed 32 gap=32.9 lag=18.7 ok
+erase 29 gap=32.6 lag=47.9 ok
+tone 9 gap=13.5 lag=30.2 ok
+hold 8 gap=48.0 lag=47.7 ok
+fast 24 gap=13.6 lag=26.2 ok
+prefix=0 leftoverX=false
+hold 16 gap=30.2 lag=200.3 fail length=1
+
+Safari stress
+com.apple.Safari
+tone 9 gap=35.4 lag=39.7 ok
+erase 8 gap=24.5 lag=31.9 ok
+fast 24 gap=35.2 lag=70.4 ok
+erase 16 gap=24.7 lag=26.4 ok
+mixed 32 gap=34.7 lag=6.2 ok
+erase 29 gap=23.4 lag=17.4 ok
+tone 9 gap=16.9 lag=74.5 ok
+hold 8 gap=50.2 lag=201.9 fail length=1
+
+Chrome stress
+com.google.Chrome
+tone 9 gap=35.9 lag=15.5 ok
+erase 8 gap=23.1 lag=16.5 ok
+fast 24 gap=34.3 lag=18.9 ok
+erase 16 gap=22.0 lag=24.5 ok
+mixed 32 gap=34.5 lag=17.6 ok
+erase 29 gap=22.4 lag=29.8 ok
+tone 9 gap=17.1 lag=19.6 ok
+hold 8 gap=49.9 lag=26.1 ok
+fast 24 gap=16.7 lag=22.0 ok
+hold 16 gap=32.3 lag=19.1 ok
+mixed 32 gap=16.8 lag=19.2 ok
+hold 29 gap=25.2 lag=8.7 ok
+
+Google Docs
+com.google.Chrome
+sent 32 gap=27.139616935483872
+
+Google Sheets
+com.google.Chrome
+sent 32 gap=27.331474462358823
+
+
+Safari control VNKey on
+com.apple.Safari
+ascii 32 gap=21.9 lag=11.2 ok
+hold 32 gap=24.7 lag=10.6 ok
+
+Safari control VNKey off
+com.apple.Safari
+ascii 32 gap=20.4 lag=7.7 ok
+hold 32 gap=24.5 lag=16.3 ok
+
+Chrome control VNKey off
+com.google.Chrome
+ascii 32 gap=19.7 lag=26.6 ok
+hold 32 gap=22.2 lag=201.3 fail length=3
+
+Zalo search final
+com.vng.zalo
+tone 9 gap=34.0 lag=33.5 ok
+erase 8 gap=24.2 lag=35.9 ok
+fast 24 gap=33.9 lag=28.0 ok
+erase 16 gap=21.3 lag=33.3 ok
+mixed 32 gap=33.3 lag=17.1 ok
+erase 29 gap=22.3 lag=43.8 ok
+tone 9 gap=17.1 lag=19.9 ok
+hold 8 gap=69.4 lag=50.6 ok
+fast 24 gap=16.4 lag=22.3 ok
+hold 16 gap=53.3 lag=50.3 ok
+mixed 32 gap=16.5 lag=22.4 ok
+hold 29 gap=46.4 lag=49.8 ok

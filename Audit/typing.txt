@@ -1,0 +1,4 @@
+--smart 'abc \\<ngay ' 'abcngày 22 tháng 12 năm 2026 ' expected 'abc ngay '
+--smart '(\\<ngay ' 'ngày 22 tháng 12 năm 2026 ' expected '(ngay '
+--smart 'abc \\ho<<<ngay ' 'abcngày 22 tháng 12 năm 2026 ' expected 'abc ngay '
+266 cases, 3 differences

@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>VNKey-Speed-73</title>
+<textarea autofocus rows="8" cols="70"></textarea>
+<output></output>
+<script>
+const field = document.querySelector("textarea");
+const output = document.querySelector("output");
+let repeats = 0, deletes = 0;
+field.addEventListener("keydown", e => {
+  if (e.key === "Backspace") {
+    if (!e.repeat) repeats = 0;
+    else repeats++;
+    deletes++;
+  } else {
+    repeats = deletes = 0;
+  }
+  output.textContent = "Backspace " + deletes + ", repeat " + repeats;
+});
+</script>

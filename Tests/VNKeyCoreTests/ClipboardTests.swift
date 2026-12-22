@@ -207,3 +207,73 @@ private func text(_ s: String, _ t: TimeInterval = 0, app: String? = nil) -> Cli
         #expect(ClipSync.decode(ClipSync.encode(forged, device: "B"), device: "A") == nil)
     }
 }
+
+@Suite struct ClipboardDiskSync {
+    @Test func incompleteSnapshotNeverDeletesKnownItems() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let folder = root.appendingPathComponent("items")
+        let known = root.appendingPathComponent("known.json")
+        let item = text("synthetic")
+        func sync() throws -> ClipSync.Plan {
+            try ClipSync.synchronize(local: [item], folder: folder, knownURL: known, device: "Test")
+        }
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let first = try sync()
+        #expect(first.upload.count == 1)
+        let saved = try Data(contentsOf: known)
+        let file = folder.appendingPathComponent(item.id + ".json")
+        try Data("broken".utf8).write(to: file)
+        #expect(throws: (any Error).self) { try sync() }
+        let placeholder = folder.appendingPathComponent(".item.json.icloud")
+        try fm.moveItem(at: file, to: placeholder)
+        #expect(throws: (any Error).self) { try sync() }
+        try fm.removeItem(at: folder)
+        #expect(throws: (any Error).self) { try sync() }
+        #expect(try Data(contentsOf: known) == saved)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        #expect(try sync().deleteLocal == [item.id])
+    }
+
+    @Test func failedUploadIsNeverMarkedKnown() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("items")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? fm.removeItem(at: root)
+        }
+        let item = text("offline")
+        let known = root.appendingPathComponent("known.json")
+        func sync() throws -> ClipSync.Plan {
+            try ClipSync.synchronize(local: [item], folder: folder, knownURL: known, device: "Test")
+        }
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        #expect(throws: (any Error).self) { try sync() }
+        #expect(!fm.fileExists(atPath: known.path))
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        let retry = try sync()
+        #expect(retry.upload.map(\.id) == [item.id])
+        #expect(retry.deleteLocal.isEmpty)
+    }
+
+    @Test func failureToSaveKnownCanRetry() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let folder = root.appendingPathComponent("items")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let item = text("retry")
+        let known = root.appendingPathComponent("state/known.json")
+        try Data().write(to: known.deletingLastPathComponent())
+        func sync() throws -> ClipSync.Plan {
+            try ClipSync.synchronize(local: [item], folder: folder, knownURL: known, device: "Test")
+        }
+        #expect(throws: (any Error).self) { try sync() }
+        try fm.removeItem(at: known.deletingLastPathComponent())
+        #expect(try sync().deleteLocal.isEmpty)
+        #expect(try sync().isEmpty)
+    }
+}

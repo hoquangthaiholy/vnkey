@@ -4,6 +4,10 @@ import VNKeyCore
 
 /// Đánh dấu sự kiện do chính VNKey phát ra để không xử lý lại.
 let kMagic: Int64 = 0x564E_4B59
+/// Sự kiện phát từ hàng đợi `paced`: nửa cao là dấu này, nửa thấp là số thứ tự (`PacedQueue.stamp`).
+private let kPacedMagic: Int64 = 0x564E_4B59 << 32
+/// Số thứ tự của sự kiện `paced`, nil nếu không phải.
+private func pacedNumber(_ data: Int64) -> Int64? { data & ~0xFFFF_FFFF == kPacedMagic ? data & 0xFFFF_FFFF : nil }
 
 private func tapCallback(
     proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, refcon: UnsafeMutableRawPointer?
@@ -153,11 +157,19 @@ final class KeyTap {
         case .flagsChanged:
             trackModifiers(event.flags, proxy)
         case .keyUp:
-            if event.getIntegerValueField(.eventSourceUserData) != kMagic {
-                held.up(Int(event.getIntegerValueField(.keyboardEventKeycode)))
+            let data = event.getIntegerValueField(.eventSourceUserData)
+            if let n = pacedNumber(data) { pacedArrived(n); return true }
+            if data != kMagic {
+                let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
+                held.up(code)
+                if pacedRunning, let copy = remake(event) {
+                    if pacedQueue.holdRelease(.event(copy), code: code) { return false }
+                }
             }
         case .keyDown:
-            if event.getIntegerValueField(.eventSourceUserData) == kMagic { return true }
+            let data = event.getIntegerValueField(.eventSourceUserData)
+            if let n = pacedNumber(data) { pacedArrived(n); return true }
+            if data == kMagic { return true }
             held.down(Int(event.getIntegerValueField(.keyboardEventKeycode)))
             axNsThisKey = 0; engineNsThisKey = 0; sendNsThisKey = 0
             let lexNs0 = SystemLexicon.spentNs, lexN0 = SystemLexicon.asked
@@ -168,10 +180,9 @@ final class KeyTap {
             var pass = keyDown(proxy, event)
             // Kiểu `paced` đang chờ phát nốt: phím này phải đi SAU các bước còn chờ, nên giữ lại rồi phát theo hàng.
             if pass, pacedRunning {
-                if let copy = event.copy() {
-                    copy.setIntegerValueField(.eventSourceUserData, value: kMagic)
-                    pacedQueue.append(.event(copy))
-                    Log.write("  PACED giữ phím, hàng đợi \(pacedQueue.count)")
+                if let copy = remake(event) {
+                    pacedQueue.append(.event(copy), down: Int(copy.getIntegerValueField(.keyboardEventKeycode)))
+                    Log.write("  PACED giữ phím")
                     pass = false
                 }
             }
@@ -407,6 +418,11 @@ final class KeyTap {
     func invalidateFocus() { focusMayHaveChanged(.appSwitch) }
 
     private func focusMayHaveChanged(_ event: FocusPolicy.Event) {
+        if pacedRunning, event == .appSwitch || event == .system || event == .pointer {
+            pacedQueue.cancel()
+            pacedRunning = false
+            pacedPausing = false
+        }
         focusEpoch += 1
         secondLooks = 0
         lastBackspaceRoute = nil
@@ -580,6 +596,10 @@ final class KeyTap {
         // Chỉ hỏi Accessibility khi sắp xoá lùi: đó là lúc gợi ý tự điền có thể làm hỏng kết quả. Phím sửa chữ
         // của trình duyệt đi thẳng nhánh `emptyChar`, không hỏi vùng bôi chọn; trang cần kiểu `paced` hay không
         // lấy từ lần tra cứu đã nhớ.
+        // Sau cú bấm chuột, không dùng ô cũ làm đích cho một đợt xoá mới.
+        if !pacedRunning, out.backspaces > 0, focusCache?.created == 0, SendPlanner.pacedApps.contains(frontApp) {
+            focusCache = KeyTap.lookUpFocus(fallbackApp: frontApp)
+        }
         let f = out.backspaces > 0 && fixAutocomplete ? focus(forSend: true) : Focus(app: frontApp, pacing: focusCache?.pacing ?? .none)
         let plan = SendPlanner.plan(
             backspaces: out.backspaces, text: out.text, passKey: out.passKey, app: f.app, selection: f.selection,
@@ -591,9 +611,8 @@ final class KeyTap {
         if plan.mode == "paced" || pacedRunning {
             for step in plan.steps {
                 if step == .original {
-                    if let copy = original?.copy() {
-                        copy.setIntegerValueField(.eventSourceUserData, value: kMagic)
-                        pacedQueue.append(.event(copy))
+                    if let copy = original.flatMap(remake) {
+                        pacedQueue.append(.event(copy), down: Int(copy.getIntegerValueField(.keyboardEventKeycode)))
                     }
                 } else {
                     pacedQueue.append(.step(step))
@@ -601,7 +620,8 @@ final class KeyTap {
             }
             if !pacedRunning {
                 pacedRunning = true
-                drainPaced()
+                pacedStart = DispatchTime.now().uptimeNanoseconds
+                drainPaced(target: focusCache?.element)
             }
             return
         }
@@ -626,16 +646,22 @@ final class KeyTap {
 
     private enum PacedItem {
         case step(SendStep)
-        /// Bản sao phím của người dùng (đã gắn `kMagic`), phát lại đúng thứ tự.
+        /// Phím của người dùng, dựng lại bằng `remake`, phát lại đúng thứ tự.
         case event(CGEvent)
     }
-    private var pacedQueue: [PacedItem] = []
+    private var pacedQueue = PacedQueue<PacedItem>()
     private var pacedRunning = false
+    private var pacedStart: UInt64 = 0
+    private var pacedDelay = 0.0
 
     /// Phát các bước đang chờ của kiểu `paced` cho tới bước nghỉ kế tiếp, rồi hẹn chạy tiếp. Chạy trên luồng chính
     /// (lần đầu ngay trong callback của tap, chỉ phát vài sự kiện; phần nghỉ nằm ngoài callback). Phát thẳng vào luồng
     /// sự kiện của phiên vì `proxy` của callback không còn dùng được sau khi nó trả về.
-    private func drainPaced() {
+    private func drainPaced(target: AXUIElement?) {
+        func release(_ e: CGEvent) {
+            e.setIntegerValueField(.eventSourceUserData, value: kPacedMagic | (pacedQueue.stamp() & 0xFFFF_FFFF))
+            e.post(tap: .cgSessionEventTap)
+        }
         func emit(_ code: CGKeyCode, text: String? = nil, flags: CGEventFlags = []) {
             let units = text.map { Array($0.utf16) } ?? []
             for down in [true, false] {
@@ -645,16 +671,17 @@ final class KeyTap {
                     e.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
                     e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
                 }
-                e.setIntegerValueField(.eventSourceUserData, value: kMagic)
-                e.post(tap: .cgSessionEventTap)
+                release(e)
             }
         }
         let arrow: CGEventFlags = [.maskNumericPad, .maskSecondaryFn]
         while !pacedQueue.isEmpty {
-            switch pacedQueue.removeFirst() {
-            case .event(let e): e.post(tap: .cgSessionEventTap)
+            let item = pacedQueue.removeFirst()
+            switch item {
+            case .event(let e): release(e)
             case .step(.pause):
-                DispatchQueue.main.asyncAfter(deadline: .now() + SendPlanner.pacedPause) { [weak self] in self?.drainPaced() }
+                pacedDelay = Tune.delete ?? SendPlanner.pacedPause(app: focusCache?.app ?? frontApp)
+                resumePaced(after: pacedDelay, target: target)
                 return
             case .step(.arrowLeft): emit(123, flags: arrow)
             case .step(.arrowRight): emit(124, flags: arrow)
@@ -664,10 +691,84 @@ final class KeyTap {
             case .step(.original): break  // đã đổi thành `.event` lúc xếp hàng
             }
         }
+        // Sự kiện vừa phát chưa đi qua tap: giữ tiếp phím của người dùng, `pacedArrived` chạy nốt khi nó tới.
+        if pacedQueue.inFlight {
+            pacedTarget = target
+            let token = pacedQueue.generation, number = pacedQueue.lastPosted
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self, self.pacedRunning, !self.pacedPausing, token == self.pacedQueue.generation,
+                    self.pacedQueue.inFlight, number == self.pacedQueue.lastPosted
+                else { return }
+                Log.write("  PACED không thấy sự kiện quay lại sau 100 ms: thôi chờ")
+                self.pacedQueue.giveUp()
+                self.drainPaced(target: self.pacedTarget)
+            }
+            return
+        }
         pacedRunning = false
+        pacedQueue.cancel()
+        // Từ phím sửa chữ tới lúc chữ cuối cùng đi qua tap: phần trễ do VNKey, chưa tính ứng dụng xử lý và vẽ.
+        Log.write(String(format: "  PACED xong %.1fms nghỉ=%.0fms", Double(DispatchTime.now().uptimeNanoseconds - pacedStart) / 1e6, pacedDelay * 1000))
         // Hàng đợi vừa cạn: kiểm lại màn hình như các kiểu gửi khác (trước 2026-12-07 kiểu `paced` không có dòng `VERIFY`
         // nào, nên nhật ký không cho biết nó ra đúng chữ hay không).
         verifyScreen(mode: "paced")
+    }
+
+    /// Dựng lại phím của người dùng thành sự kiện MỚI. Bản sao (`copy()`) của một sự kiện đã qua tap thì phát ra không
+    /// đi qua tap lần nữa (đo 2026-12-22): không biết nó tới lúc nào, và nó có thể vượt chữ phát ngay trước.
+    private func remake(_ event: CGEvent) -> CGEvent? {
+        let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: event.type == .keyDown) else { return nil }
+        e.flags = event.flags
+        for field in [CGEventField.keyboardEventAutorepeat, .keyboardEventKeyboardType] {
+            e.setIntegerValueField(field, value: event.getIntegerValueField(field))
+        }
+        var length = 0
+        var units = [UniChar](repeating: 0, count: 8)
+        event.keyboardGetUnicodeString(maxStringLength: 8, actualStringLength: &length, unicodeString: &units)
+        if length > 0 { e.keyboardSetUnicodeString(stringLength: min(length, 8), unicodeString: units) }
+        return e
+    }
+
+    /// Ô đích của đợt đang chờ sự kiện quay lại.
+    private var pacedTarget: AXUIElement?
+
+    /// Tap vừa thấy một sự kiện của hàng đợi: tới sự kiện cuối thì phát tiếp các phím đã giữ, hoặc kết thúc đợt. Từ đây
+    /// phím của người dùng đi thẳng không thể vượt nó nữa.
+    private func pacedArrived(_ number: Int64) {
+        guard pacedQueue.acknowledge(number), pacedRunning, !pacedPausing else { return }
+        drainPaced(target: pacedTarget)
+    }
+
+    /// Đang trong nhịp nghỉ sau phím xoá: hẹn giờ sẽ chạy tiếp, sự kiện quay lại không được chạy sớm hơn.
+    private var pacedPausing = false
+
+    private func resumePaced(after delay: TimeInterval, target: AXUIElement?) {
+        let token = pacedQueue.generation
+        pacedPausing = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, token == self.pacedQueue.generation else { return }
+            self.pacedPausing = false
+            if !self.pacedQueue.isEmpty {
+                guard self.pacedQueue.resume(token: token, sameTarget: self.stillFocused(target)) else {
+                    self.pacedRunning = false
+                    self.reset("ô nhập đã đổi khi chờ", .system)
+                    return
+                }
+            }
+            self.drainPaced(target: target)
+        }
+    }
+
+    /// Ô đích có còn nhận phím không. Chỉ trả về false khi ứng dụng trả lời rõ là một phần tử KHÁC: hỏi lỗi, quá giờ hay
+    /// không biết ô đích thì phát tiếp, vì bỏ ngang lúc này là mất chữ (phím xoá đã đi rồi).
+    private func stillFocused(_ target: AXUIElement?) -> Bool {
+        guard let target else { return true }
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.02)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &ref) == .success, let ref else { return true }
+        return CFEqual(target, ref)
     }
 
     /// Khi bật nhật ký: sau một lần sửa chữ, đọc lại nội dung ô nhập ở luồng nền và ghi `VERIFY` nếu
@@ -766,4 +867,20 @@ final class KeyTap {
             }
         }
     }
+}
+
+/// Khoảng nghỉ sau phím xoá của kiểu `paced`. Bản thử đổi được bằng tham số dòng lệnh (`-paceDelete 5`), không lưu lại.
+private enum Tune {
+    #if VNKEY_UI_TEST
+    /// `-paceDelete 5`, hoặc `-paceDelete 0,5,15` để mỗi lần sửa chữ dùng một mức (dòng nhật ký ghi mức nào).
+    private static let levels = (UserDefaults.standard.string(forKey: "paceDelete") ?? "").split(separator: ",").compactMap { Double($0) }.map { $0 / 1000 }
+    private static var turn = 0
+    static var delete: TimeInterval? {
+        guard !levels.isEmpty else { return nil }
+        turn += 1
+        return levels[turn % levels.count]
+    }
+    #else
+    static let delete: TimeInterval? = nil
+    #endif
 }

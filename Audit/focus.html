@@ -1,0 +1,7 @@
+<!doctype html><meta charset=utf-8><title>VNKey-Smoke-72 focus</title>
+<textarea autofocus id="a" rows=5 cols=70></textarea><br><textarea id="b" rows=5 cols=70>123</textarea>
+<script>
+const first=document.getElementById('a'), second=document.getElementById('b')
+setTimeout(()=>first.focus(),500)
+first.addEventListener("input",e=>{if(e.inputType==="deleteContentBackward"){second.focus();second.setSelectionRange(3,3)}})
+</script>

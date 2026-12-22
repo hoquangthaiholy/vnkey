@@ -37,6 +37,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.terminate(nil)
             return
         }
+        #if VNKEY_UI_TEST
+        if let i = CommandLine.arguments.firstIndex(of: "--latency"), i + 1 < CommandLine.arguments.count {
+            let url = URL(fileURLWithPath: CommandLine.arguments[i + 1])
+            DispatchQueue.global(qos: .userInteractive).async {
+                try? AXProbe.latency().write(to: url, atomically: true, encoding: .utf8)
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+            return
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--typing-smoke"), i + 1 < CommandLine.arguments.count {
+            let url = URL(fileURLWithPath: CommandLine.arguments[i + 1])
+            DispatchQueue.global().async {
+                let result = CommandLine.arguments.contains("--speed") ? AXProbe.speedTest() : AXProbe.typingSmoke()
+                try? result.write(to: url, atomically: true, encoding: .utf8)
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+            return
+        }
+        #endif
         if let i = CommandLine.arguments.firstIndex(of: "--ax-type"), i + 1 < CommandLine.arguments.count {
             let count = CommandLine.arguments.firstIndex(of: "--count").flatMap { $0 + 1 < CommandLine.arguments.count ? Int(CommandLine.arguments[$0 + 1]) : nil } ?? 100
             let out = URL(fileURLWithPath: CommandLine.arguments[i + 1])
