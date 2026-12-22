@@ -18,6 +18,8 @@ html[lang="en"] *[lang="vi"] {
     --text-secondary: #475569;
     --accent-color: #0A4699;
     --accent-gradient: linear-gradient(135deg, #3D8EFF 0%, #0A4699 100%);
+    /* Nền dưới chữ trắng: đầu sáng đậm hơn --accent-gradient để chữ đạt tương phản 4,5:1 */
+    --button-gradient: linear-gradient(135deg, #1D6AE0 0%, #0A4699 100%);
     --accent-hover: #073574;
     --success-color: #059669;
     --success-gradient: linear-gradient(135deg, #059669 0%, #047857 100%);
@@ -140,6 +142,47 @@ nav.scrolled {
     gap: 2rem;
     list-style: none;
     align-items: center;
+    margin-left: auto;
+}
+
+.nav-tools {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: 2rem;
+}
+
+.menu-btn {
+    display: none;
+    width: 44px;
+    height: 44px;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    border: none;
+    border-radius: 10px;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.menu-btn svg {
+    width: 24px;
+    height: 24px;
+}
+
+.menu-btn .menu-close,
+.menu-is-open .menu-btn .menu-open {
+    display: none;
+}
+
+.menu-is-open .menu-btn .menu-close {
+    display: inline;
+}
+
+nav :focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 3px;
+    border-radius: 6px;
 }
 
 .nav-links a {
@@ -158,6 +201,7 @@ nav.scrolled {
 .btn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 0.5rem;
     padding: 0.75rem 1.5rem;
     border-radius: 10px;
@@ -170,7 +214,7 @@ nav.scrolled {
 }
 
 .btn-primary {
-    background: var(--accent-gradient);
+    background: var(--button-gradient);
     color: white;
     box-shadow: 0 4px 15px rgba(59, 130, 246, 0.2);
 }
@@ -422,7 +466,7 @@ nav.scrolled {
 
 .features-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
     gap: 2rem;
 }
 
@@ -992,6 +1036,45 @@ footer {
 
     .nav-links {
         display: none;
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0;
+        padding: 0.5rem 2rem 1rem;
+        background: var(--bg-secondary);
+        border-bottom: 1px solid var(--border-glass);
+        box-shadow: var(--card-shadow);
+    }
+
+    .menu-is-open .nav-links {
+        display: flex;
+    }
+
+    nav.menu-is-open {
+        background: var(--bg-secondary);
+    }
+
+    .nav-links a {
+        display: block;
+        padding: 0.75rem 0;
+        font-size: 1.05rem;
+    }
+
+    .nav-tools {
+        margin-left: auto;
+    }
+
+    .menu-btn {
+        display: inline-flex;
+        margin-right: -10px;
+    }
+
+    .nav-tools .lang-btn {
+        min-width: 44px;
+        min-height: 36px;
     }
 
     .hero-actions {
@@ -1023,7 +1106,6 @@ footer {
     border: 1px solid var(--border-glass);
     padding: 0.25rem 0.5rem;
     border-radius: 8px;
-    margin-left: 1rem;
 }
 
 .lang-btn {
@@ -1043,7 +1125,7 @@ footer {
 }
 
 .lang-btn.active {
-    background: var(--accent-gradient);
+    background: var(--button-gradient);
     color: white;
     box-shadow: 0 2px 8px rgba(10, 70, 153, 0.15);
 }
@@ -1057,7 +1139,7 @@ footer {
 
 .donation-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
     gap: 2.5rem;
     max-width: 800px;
     margin: 3rem auto 0 auto;
@@ -1180,4 +1262,45 @@ footer {
     border-radius: 4px;
     font-family: monospace;
     font-size: 0.85rem;
+}
+
+/* Giảm chuyển động: dừng hoạt ảnh lặp và mọi dịch chuyển khi rê chuột; đổi màu, viền, bóng vẫn giữ làm phản hồi.
+   Cuộn mượt và parallax tắt trong index.html (applyMotionPreference). */
+@media (prefers-reduced-motion: reduce) {
+    .feature-icon svg,
+    .feature-card:hover .feature-icon svg {
+        animation: none !important;
+    }
+
+    .btn:hover,
+    .feature-card:hover,
+    .feature-screenshot:hover,
+    .logo-img:hover,
+    .momo-qr:hover {
+        transform: none;
+    }
+}
+
+/* Màn hình rất hẹp: thu gọn thanh trên cùng để tên, nút ngôn ngữ và nút menu vừa một hàng */
+@media (max-width: 360px) {
+    .nav-container {
+        padding: 0 1.25rem;
+    }
+
+    .nav-links {
+        padding-left: 1.25rem;
+        padding-right: 1.25rem;
+    }
+
+    .lang-divider {
+        display: none;
+    }
+
+    .nav-tools {
+        gap: 0.25rem;
+    }
+
+    .nav-tools .lang-btn {
+        min-width: 36px;
+    }
 }
