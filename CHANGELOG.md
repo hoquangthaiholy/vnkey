@@ -1,5 +1,22 @@
 # Nhật ký thay đổi (CHANGELOG)
 
+## [2.1.5] - 2026-12-22
+Sửa chữ bị đảo thứ tự khi gõ nhanh trong Outlook, sửa gõ tắt thông minh xoá nhầm ký tự, và gõ nhẹ hơn trong trình duyệt.
+
+### Sửa lỗi
+- **Outlook**: gõ nhanh có thể làm chữ đảo thứ tự ("đường" ra "uường"). Phím bạn gõ trong lúc VNKey đang sửa chữ giờ được giữ lại và gửi đi sau, đúng thứ tự. Cách gửi này cũng dùng cho trang web trong Safari.
+- **Gõ tắt thông minh**: gõ dấu "\", xoá nó rồi gõ một từ trùng tên gõ tắt thì từ đó vẫn bung ra và ký tự đứng trước bị xoá mất.
+- **Đồng bộ bảng tạm qua iCloud Drive**: khi có tệp chưa tải về, đọc hoặc ghi lỗi, VNKey hoãn cả lượt và thử lại sau, thay vì có thể hiểu nhầm là bạn đã xoá mục đó. Chưa được thử trên hai máy thật.
+- Bấm sang ô khác trong lúc VNKey đang sửa chữ: phần chữ còn chờ không còn rơi vào ô mới.
+
+### Hiệu năng
+- Outlook và trang web trong Safari: thời gian chờ mỗi lần sửa chữ giảm từ 30 ms xuống 5 ms (Outlook) và 15 ms (Safari).
+- Trình duyệt: sửa dấu ở thanh địa chỉ và ô tìm kiếm không còn phải hỏi trình duyệt về vùng đang chọn, việc có lúc mất vài chục ms.
+- Đọc nội dung vừa sao chép và đổi ảnh sang PNG chuyển sang luồng nền, không còn chen vào lúc bạn gõ.
+
+### Thay đổi
+- Nhận ra thêm nhiều trình duyệt (Cốc Cốc, Chromium, Zen, Orion, Opera GX, Yandex, DuckDuckGo…) và các bản Beta, Dev, Canary để xử lý gợi ý ở thanh địa chỉ. Chưa được gõ thử trên từng trình duyệt.
+
 ## [2.1.4] - 2026-12-07
 Gõ nhẹ hơn, sửa gõ "ww" trong Outlook, và đồng bộ thiết lập qua iCloud Drive.
 
